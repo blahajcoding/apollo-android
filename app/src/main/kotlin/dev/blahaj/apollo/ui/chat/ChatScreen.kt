@@ -653,6 +653,7 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     )
     PageBackHandler(enabled = editingSeq != null) { stopEditing() }
     PageBackHandler(enabled = search != null) { searchQuery = null }
+    PageBackHandler(enabled = selectedSeq != null) { selectedSeq = null }
 
     ChatContent(
         room = room,

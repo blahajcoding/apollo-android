@@ -1,5 +1,7 @@
 package dev.blahaj.apollo.ui.chat
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
@@ -106,6 +108,36 @@ class ConversationsUiTest : ScreenshotTest() {
         val edited = repo.room(PRIYA)!!.messages.first { it.text == "Where is this?" }
         assertEquals(1L, edited.editCount)
         assertTrue(repo.room(PRIYA)!!.messages.none { it.text == "Where was this?" })
+    }
+
+    @Test
+    fun backClosesAMessageMenuAndThenAnEdit() {
+        var dispatcher: OnBackPressedDispatcher? = null
+        compose.setContent {
+            dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            UiEnv(repo = demoRepo(), navigator = FakeNavigator()) { ChatScreen(PRIYA) }
+        }
+        fun back() {
+            compose.runOnUiThread {
+                assertTrue(dispatcher!!.hasEnabledCallbacks())
+                dispatcher!!.onBackPressed()
+            }
+            compose.waitForIdle()
+        }
+        fun openMenu() {
+            compose.onAllNodesWithText("Where was this?", useUnmergedTree = true).onFirst().performTouchInput { longClick() }
+            waitFor("Unsend")
+        }
+        waitFor("Where was this?")
+        openMenu()
+        back()
+        compose.onNodeWithText("Unsend").assertDoesNotExist()
+        openMenu()
+        compose.onNodeWithText("Edit").performScrollTo().performClick()
+        compose.onNodeWithText("Editing message").assertIsDisplayed()
+        back()
+        compose.onNodeWithText("Editing message").assertDoesNotExist()
+        compose.runOnUiThread { assertFalse(dispatcher!!.hasEnabledCallbacks()) }
     }
 
     private class FailingEdits(private val base: ApolloRepository) : ApolloRepository by base {
