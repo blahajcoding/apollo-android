@@ -1,0 +1,492 @@
+// The live API sends booleans as true/false in some places and 0/1 in others.
+@file:UseSerializers(TolerantBoolSerializer::class)
+
+package dev.blahaj.apollo.client
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.UseSerializers
+import kotlinx.serialization.json.JsonElement
+
+typealias EventVisibility = String
+typealias LinkAction = String
+typealias NoteVote = Int
+
+@Serializable(with = ApolloTimeSerializer::class)
+@JvmInline
+value class ApolloTime(val epochSeconds: Long)
+
+@Serializable
+data class UserMention(
+    val id: String,
+    val username: String,
+)
+
+@Serializable
+data class ProfilePrivacy(
+    @Serializable(with = TolerantStringOrNullSerializer::class) val age: String? = null,
+    @Serializable(with = TolerantStringOrNullSerializer::class) val bio: String? = null,
+    @Serializable(with = TolerantStringOrNullSerializer::class) val friendCount: String? = null,
+    @Serializable(with = TolerantStringOrNullSerializer::class) val messages: String? = null,
+)
+
+@Serializable
+data class UserProfile(
+    val id: String,
+    val name: String,
+    val username: String,
+    val age: Int? = null,
+    val birthday: String? = null,
+    @Serializable(with = TolerantStringOrNullSerializer::class) val revision: String? = null,
+    val lastSeen: ApolloTime? = null,
+    val localPicture: String? = null,
+    val canMessage: Boolean? = null,
+    val verified: Boolean? = null,
+)
+
+@Serializable
+data class MessageReaction(
+    val emoji: String,
+    val count: Int,
+    val mine: Boolean,
+)
+
+@Serializable
+data class MessageQuote(
+    val seq: Long,
+    val sender: String,
+    val text: String? = null,
+    @Serializable(with = ImageRefSerializer::class) val image: String? = null,
+    val gifID: String? = null,
+    val voiceDuration: Double? = null,
+    val videoDuration: Double? = null,
+)
+
+@Serializable
+data class Message(
+    val clientID: String? = null,
+    val seq: Long,
+    val sender: String,
+    val text: String? = null,
+    val sent: Boolean? = null,
+    val created: ApolloTime,
+    @Serializable(with = ImageRefSerializer::class) val image: String? = null,
+    @Serializable(with = LenientMentions::class) val mentions: List<UserMention> = emptyList(),
+    val blast: Boolean? = null,
+    val gifID: String? = null,
+    val voiceDuration: Double? = null,
+    val videoDuration: Double? = null,
+    val snap: Boolean? = null,
+    val opened: Boolean? = null,
+    val expired: Boolean? = null,
+    @Serializable(with = LenientReactions::class) val reactions: List<MessageReaction> = emptyList(),
+    val storyCard: JsonElement? = null,
+    val receipts: JsonElement? = null,
+    val needsDelivery: Boolean? = null,
+    val needsRead: Boolean? = null,
+    val unsent: Boolean? = null,
+    val reply: MessageQuote? = null,
+)
+
+@Serializable
+data class GroupDetails(
+    val creator: String? = null,
+    val name: String? = null,
+    @Serializable(with = TolerantLongOrNullSerializer::class) val revision: Long? = null,
+    val picture: String? = null,
+    val isPublic: Boolean? = null,
+)
+
+@Serializable(with = PersonRefSerializer::class)
+data class PersonRef(
+    val id: String,
+    val profile: UserProfile? = null,
+)
+
+@Serializable(with = GoingSerializer::class)
+data class Going(
+    val count: Int? = null,
+    val me: Boolean? = null,
+)
+
+@Serializable
+data class Room(
+    val id: String,
+    @Serializable(with = LenientPersonRefs::class) val members: List<PersonRef> = emptyList(),
+    /** The server says only whether there are unread messages, not how many. */
+    val unread: Boolean = false,
+    @Serializable(with = LenientMessages::class) val messages: List<Message> = emptyList(),
+    val canSend: Boolean = false,
+    val pastGroup: Boolean? = null,
+    val group: GroupDetails? = null,
+    @Serializable(with = LenientStrings::class) val typing: List<String> = emptyList(),
+    val reminder: JsonElement? = null,
+    @Serializable(with = TolerantLongOrNullSerializer::class) val revision: Long? = null,
+    val pulse: JsonElement? = null,
+    val hasEarlier: Boolean? = null,
+    val clearedThrough: Long? = null,
+)
+
+@Serializable
+data class RoomHistoryResponse(
+    @Serializable(with = LenientMessages::class) val messages: List<Message> = emptyList(),
+    val hasEarlier: Boolean = false,
+    val clearedThrough: Long? = null,
+    @Serializable(with = TolerantLongOrNullSerializer::class) val revision: Long? = null,
+)
+
+@Serializable
+data class StoryPollResult(
+    val closed: Boolean,
+    val choice: Int? = null,
+    @Serializable(with = LenientInts::class) val counts: List<Int> = emptyList(),
+)
+
+@Serializable
+data class StoryPollReadResult(
+    val closed: Boolean,
+    val choice: Int? = null,
+    @Serializable(with = NullableLenientInts::class) val counts: List<Int>? = null,
+)
+
+@Serializable
+data class StoryPoll(
+    val question: String? = null,
+    @Serializable(with = LenientStrings::class) val options: List<String> = emptyList(),
+    val x: Double? = null,
+    val y: Double? = null,
+    val scale: Double? = null,
+    val rotation: Double? = null,
+    val aspect: Double? = null,
+    val closed: Boolean? = null,
+    val choice: Int? = null,
+    @Serializable(with = NullableLenientInts::class) val counts: List<Int>? = null,
+)
+
+@Serializable
+data class Story(
+    val id: String,
+    val author: String,
+    val text: String? = null,
+    val score: Int? = null,
+    val vote: Int? = null,
+    @Serializable(with = ImageRefSerializer::class) val image: String? = null,
+    val public: Boolean = false,
+    val created: ApolloTime = ApolloTime(0),
+    val viewed: Boolean = false,
+    val viewCount: Int? = null,
+    val otherUpvotes: Int? = null,
+    val poll: StoryPoll? = null,
+    @Serializable(with = TolerantBoolSerializer::class) val video: Boolean = false,
+    val musicId: String? = null,
+    val songLink: String? = null,
+    val musicVolume: Double? = null,
+    val originalVolume: Double? = null,
+    @Serializable(with = LenientMentions::class) val mentions: List<UserMention> = emptyList(),
+    @Serializable(with = LenientPersonRefs::class) val collaborators: List<PersonRef> = emptyList(),
+    /** Filled when the server sends the author as a person instead of an id, see [StorySerializer]. */
+    val authorProfile: UserProfile? = null,
+    /** Set on a reshared story: whose story it was, and the story whose photo or video to show. */
+    val resharedFrom: UserProfile? = null,
+    val mediaId: String? = null,
+)
+
+@Serializable
+data class StoryViewer(
+    val person: UserProfile,
+    val viewedAt: ApolloTime,
+)
+
+@Serializable
+data class StoryViewersResponse(
+    @Serializable(with = LenientViewers::class) val viewers: List<StoryViewer> = emptyList(),
+)
+
+@Serializable
+data class MeetupEvent(
+    val id: String,
+    val title: String,
+    val location: String? = null,
+    val date: ApolloTime = ApolloTime(0),
+    val going: Going = Going(),
+    val host: PersonRef? = null,
+    @Serializable(with = LenientPersonRefs::class) val attendees: List<PersonRef> = emptyList(),
+    @Serializable(with = ImageRefSerializer::class) val image: String? = null,
+    val visibility: String? = null,
+    @Serializable(with = LenientPersonRefs::class) val invitees: List<PersonRef> = emptyList(),
+    val invited: Boolean? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    @Serializable(with = TolerantLongOrNullSerializer::class) val revision: Long? = null,
+    @Serializable(with = TolerantLongOrNullSerializer::class) val coverRevision: Long? = null,
+)
+
+@Serializable
+data class NotificationItem(
+    val id: String,
+    val kind: String,
+    val actor: PersonRef? = null,
+    val name: String? = null,
+    val created: ApolloTime = ApolloTime(0),
+    val seen: Boolean = false,
+    val roomID: String? = null,
+    val eventID: String? = null,
+    val eventTitle: String? = null,
+    val seq: Long? = null,
+    val preview: String? = null,
+    /** The actor's photo revision. */
+    @Serializable(with = TolerantStringOrNullSerializer::class) val revision: String? = null,
+    val opened: Boolean? = null,
+    val invited: Boolean? = null,
+    val responseCount: Int? = null,
+)
+
+@Serializable
+data class NotificationCursor(
+    @Serializable(with = TolerantStringOrNullSerializer::class) val before: String? = null,
+    /** Opaque: the live server sends a list here. Send it back as it came. */
+    val skip: JsonElement? = null,
+)
+
+@Serializable
+data class NotificationsHistoryResponse(
+    @Serializable(with = LenientNotifications::class) val items: List<NotificationItem> = emptyList(),
+    val more: Boolean = false,
+    @Serializable(with = TolerantStringOrNullSerializer::class) val through: String? = null,
+    val cursor: NotificationCursor? = null,
+)
+
+@Serializable
+data class BlastStatus(
+    val nextAvailable: ApolloTime? = null,
+    val muted: Boolean? = null,
+)
+
+@Serializable
+data class AppState(
+    @Serializable(with = LenientUserProfiles::class) val friends: List<UserProfile> = emptyList(),
+    @Serializable(with = LenientUserProfiles::class) val incoming: List<UserProfile> = emptyList(),
+    @Serializable(with = LenientUserProfiles::class) val outgoing: List<UserProfile> = emptyList(),
+    @Serializable(with = LenientUserProfiles::class) val blocked: List<UserProfile> = emptyList(),
+    @Serializable(with = LenientStories::class) val stories: List<Story> = emptyList(),
+    @Serializable(with = LenientNotes::class) val notes: List<Note> = emptyList(),
+    @Serializable(with = LenientRooms::class) val rooms: List<Room> = emptyList(),
+    @Serializable(with = LenientNotifications::class) val notifications: List<NotificationItem> = emptyList(),
+    val unseenNotifications: Int = 0,
+    @Serializable(with = LenientEvents::class) val events: List<MeetupEvent> = emptyList(),
+    val blast: BlastStatus? = null,
+    val profilePrivacy: ProfilePrivacy? = null,
+    val role: String? = null,
+    val canCancelEvents: Boolean? = null,
+    val canRetryStories: Boolean? = null,
+    val receiptRoutes: Boolean? = null,
+    val canReportMessages: Boolean? = null,
+    val canReportProfiles: Boolean? = null,
+    val canReportEvents: Boolean? = null,
+    val storyCards: Boolean? = null,
+    val chatVideos: Boolean? = null,
+    val groupDetails: Boolean? = null,
+    val publicGroups: Boolean? = null,
+    val chatActivity: JsonElement? = null,
+    val messageControls: Boolean? = null,
+    val lastAttended: JsonElement? = null,
+    val musicEnabled: Boolean? = null,
+)
+
+@Serializable
+data class ProfileDetailResponse(
+    val profile: UserProfile,
+    val bio: String? = null,
+    @Serializable(with = LenientMentions::class) val bioMentions: List<UserMention> = emptyList(),
+    @Serializable(with = LenientStories::class) val pins: List<Story> = emptyList(),
+    val friendCount: Int? = null,
+    @Serializable(with = LenientStories::class) val stories: List<Story> = emptyList(),
+    val canMessage: Boolean? = null,
+    val profilePrivacy: ProfilePrivacy? = null,
+)
+
+@Serializable
+data class DiscoverPerson(
+    val person: UserProfile,
+    val mutualCount: Int? = null,
+)
+
+@Serializable
+data class DiscoverResponse(
+    @Serializable(with = LenientDiscoverPeople::class) val people: List<DiscoverPerson> = emptyList(),
+    val next: String? = null,
+)
+
+@Serializable
+data class LoginRequest(
+    val provider: String,
+    val token: String,
+)
+
+@Serializable
+data class ApiReply(
+    val token: String? = null,
+    val nonce: String? = null,
+    val id: String? = null,
+    @Serializable(with = TolerantLongOrNullSerializer::class) val seq: Long? = null,
+    val profile: UserProfile? = null,
+    @Serializable(with = LenientReactions::class) val reactions: List<MessageReaction> = emptyList(),
+    val chatActivity: JsonElement? = null,
+    val viewCount: Int? = null,
+    @Serializable(with = LenientMentions::class) val mentions: List<UserMention> = emptyList(),
+    @Serializable(with = LenientMentions::class) val bioMentions: List<UserMention> = emptyList(),
+    val profilePrivacy: ProfilePrivacy? = null,
+    val recipientCount: Int? = null,
+    val nextAvailable: ApolloTime? = null,
+    val muted: Boolean? = null,
+    @Serializable(with = TolerantLongOrNullSerializer::class) val revision: Long? = null,
+    @Serializable(with = TolerantLongOrNullSerializer::class) val coverRevision: Long? = null,
+    val unseenNotifications: Int? = null,
+    val replayed: Boolean? = null,
+    val created: ApolloTime? = null,
+    val isPublic: Boolean? = null,
+)
+
+@Serializable
+data class OkResponse(
+    val ok: Boolean? = null,
+)
+
+@Serializable
+data class SendMessageOptions(
+    val text: String? = null,
+    val clientID: String? = null,
+    val autoRead: Boolean? = null,
+    val requestReceipts: Boolean? = null,
+    val photo: String? = null,
+    val snap: Boolean? = null,
+    val gifID: String? = null,
+    val reply: MessageQuote? = null,
+    val mentions: List<UserMention>? = null,
+)
+
+@Serializable
+data class StoryPollInput(
+    val question: String,
+    val options: List<String>,
+    val x: Double? = null,
+    val y: Double? = null,
+    val scale: Double? = null,
+    val rotation: Double? = null,
+    val aspect: Double? = null,
+)
+
+@Serializable
+data class CreateStoryOptions(
+    val photo: String? = null,
+    val text: String? = null,
+    val isPublic: Boolean? = null,
+    val clientID: String? = null,
+    val overlayText: String? = null,
+    val notifyTags: List<String>? = null,
+    val poll: StoryPollInput? = null,
+    val songLink: String? = null,
+    val musicId: String? = null,
+    val musicVolume: Double? = null,
+    val originalVolume: Double? = null,
+)
+
+@Serializable
+data class CreateStoryResponse(
+    val id: String,
+    @Serializable(with = LenientMentions::class) val mentions: List<UserMention> = emptyList(),
+    val created: ApolloTime? = null,
+    val isPublic: Boolean? = null,
+)
+
+@Serializable
+data class SetProfileOptions(
+    val name: String? = null,
+    val username: String? = null,
+    val birthday: String? = null,
+    val avatar: String? = null,
+)
+
+@Serializable
+data class SetBioResponse(
+    val ok: Boolean? = null,
+    @Serializable(with = LenientMentions::class) val bioMentions: List<UserMention> = emptyList(),
+)
+
+data class CreateEventOptions(
+    val title: String,
+    val location: String,
+    val date: Any,
+    val visibility: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val photo: String? = null,
+    val invitees: List<String>? = null,
+    val clientID: String? = null,
+)
+
+@Serializable
+data class CreateEventResponse(
+    val ok: Boolean = false,
+    val id: String,
+)
+
+data class RsvpEventOptions(
+    val eventId: String,
+    val going: Boolean,
+    val revision: Long? = null,
+    val invitees: List<String>? = null,
+)
+
+data class CancelEventOptions(
+    val eventId: String,
+    val revision: Long? = null,
+)
+
+@Serializable
+data class Note(
+    val id: String,
+    val owner: String,
+    val text: String,
+    val expires: Long,
+    val score: Int,
+    val vote: Int,
+)
+
+@Serializable
+data class SetNoteResponse(
+    val note: Note,
+)
+
+@Serializable
+data class VoteNoteResponse(
+    val score: Int,
+    val vote: Int,
+)
+
+@Serializable
+data class DeleteNoteResponse(
+    val ok: Boolean,
+)
+
+data class StoryMedia(
+    val data: ByteArray,
+    val contentType: String,
+    val extension: String,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is StoryMedia) return false
+        return data.contentEquals(other.data) && contentType == other.contentType && extension == other.extension
+    }
+
+    override fun hashCode(): Int {
+        var result = data.contentHashCode()
+        result = 31 * result + contentType.hashCode()
+        result = 31 * result + extension.hashCode()
+        return result
+    }
+}
+
+data class GetStoryMediaOptions(
+    val thumbnailOnly: Boolean = false,
+)

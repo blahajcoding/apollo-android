@@ -1,0 +1,947 @@
+package dev.blahaj.apollo.ui.profile
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import dev.blahaj.apollo.R
+import dev.blahaj.apollo.client.AppState
+import dev.blahaj.apollo.client.ProfileDetailResponse
+import dev.blahaj.apollo.client.Story
+import dev.blahaj.apollo.client.UserProfile
+import dev.blahaj.apollo.data.SyncStatus
+import dev.blahaj.apollo.ui.LocalNavigator
+import dev.blahaj.apollo.ui.LocalRepo
+import dev.blahaj.apollo.ui.LocalSnackbar
+import dev.blahaj.apollo.ui.LocalUnsupported
+import dev.blahaj.apollo.ui.components.NameWithBadge
+import dev.blahaj.apollo.ui.components.CenterLoading
+import dev.blahaj.apollo.ui.components.ConfirmDialog
+import dev.blahaj.apollo.ui.components.DemoChip
+import dev.blahaj.apollo.ui.components.EmptyState
+import dev.blahaj.apollo.ui.components.MediaIconButton
+import dev.blahaj.apollo.ui.components.OfflineBanner
+import dev.blahaj.apollo.ui.components.SectionHeader
+import dev.blahaj.apollo.ui.components.StoryThumb
+import dev.blahaj.apollo.ui.events.ApolloMenuPopup
+import dev.blahaj.apollo.ui.events.ApolloMenuItem
+import dev.blahaj.apollo.ui.events.serverText
+import dev.blahaj.apollo.ui.nav.Route
+import dev.blahaj.apollo.ui.stories.StoryViewerSource
+import dev.blahaj.apollo.ui.theme.MediaColors
+import dev.blahaj.apollo.ui.theme.Space
+import dev.blahaj.apollo.data.initials
+import kotlinx.coroutines.launch
+
+data class ProfileUiState(
+    val userId: String = "",
+    val me: UserProfile? = null,
+    val detail: ProfileDetailResponse? = null,
+    val appState: AppState? = null,
+    val hasAvatar: Boolean = false,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val sync: SyncStatus = SyncStatus.Idle,
+    val isDemo: Boolean = false,
+    val isTab: Boolean = false,
+)
+
+@Composable
+fun ProfileScreen(userId: String, isTab: Boolean = false) {
+    val repo = LocalRepo.current
+    val navigator = LocalNavigator.current
+    val snackbar = LocalSnackbar.current
+    val unsupported = LocalUnsupported.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val appState by repo.state.collectAsStateWithLifecycle()
+    val me by repo.me.collectAsStateWithLifecycle()
+    val sync by repo.sync.collectAsStateWithLifecycle()
+
+    var detail by remember(userId) { mutableStateOf<ProfileDetailResponse?>(null) }
+    var loading by remember(userId) { mutableStateOf(true) }
+    var error by remember(userId) { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableIntStateOf(0) }
+    var showRemoveDialog by remember { mutableStateOf(false) }
+
+    val relation = friendRelation(userId, me?.id, appState)
+    val isSelf = relation == FriendRelation.Self
+    val displayName = detail?.profile?.name ?: appState?.friends?.firstOrNull { it.id == userId }?.name ?: "this person"
+
+    LaunchedEffect(
+        userId,
+        reloadKey,
+        me?.id,
+        me?.revision,
+        appState?.friends?.size,
+        appState?.incoming?.size,
+        appState?.outgoing?.size,
+        appState?.stories?.map { it.id to it.public },
+    ) {
+        val result = repo.getProfile(userId)
+        result.onSuccess {
+            detail = it
+            error = null
+            loading = false
+        }.onFailure {
+            if (detail == null) {
+                error = it.serverText()
+                loading = false
+            }
+        }
+    }
+
+    fun addFriend() {
+        scope.launch {
+            repo.addFriend(userId)
+                .onSuccess {
+                    val suffix = if (repo.isDemo) " (demo)" else ""
+                    snackbar.show("Friend request sent$suffix")
+                }
+                .onFailure { failure ->
+                    snackbar.show(failure.serverText(), "Retry") { addFriend() }
+                }
+        }
+    }
+
+    fun acceptFriend() {
+        scope.launch {
+            repo.acceptFriend(userId)
+                .onSuccess {
+                    val suffix = if (repo.isDemo) " (demo)" else ""
+                    snackbar.show("You and $displayName are friends$suffix")
+                }
+                .onFailure { failure ->
+                    snackbar.show(failure.serverText(), "Retry") { acceptFriend() }
+                }
+        }
+    }
+
+    fun cancelRequest() {
+        scope.launch {
+            repo.cancelFriend(userId)
+                .onSuccess {
+                    val suffix = if (repo.isDemo) " (demo)" else ""
+                    snackbar.show("Request withdrawn$suffix")
+                }
+                .onFailure { failure ->
+                    snackbar.show(failure.serverText(), "Retry") { cancelRequest() }
+                }
+        }
+    }
+
+    fun removeFriend() {
+        scope.launch {
+            repo.cancelFriend(userId)
+                .onSuccess {
+                    val suffix = if (repo.isDemo) " (demo)" else ""
+                    snackbar.show("Removed $displayName from friends$suffix")
+                }
+                .onFailure { failure ->
+                    snackbar.show(failure.serverText(), "Retry") { removeFriend() }
+                }
+        }
+    }
+
+    if (showRemoveDialog) {
+        ConfirmDialog(
+            title = "Remove friend?",
+            body = "This removes $displayName from your friends.",
+            confirm = "Remove",
+            destructive = true,
+            onConfirm = {
+                showRemoveDialog = false
+                removeFriend()
+            },
+            onDismiss = { showRemoveDialog = false },
+        )
+    }
+
+    val currentSync = sync
+    val uiState = when {
+        detail != null -> ProfileUiState(
+            userId = userId,
+            me = me,
+            detail = detail,
+            appState = appState,
+            hasAvatar = repo.avatarModel(detail!!.profile.id, detail!!.profile.revision) != null,
+            sync = currentSync,
+            isDemo = repo.isDemo,
+            isTab = isTab,
+        )
+        error != null -> ProfileUiState(
+            userId = userId,
+            me = me,
+            error = error,
+            sync = currentSync,
+            isDemo = repo.isDemo,
+            isTab = isTab,
+        )
+        loading -> ProfileUiState(
+            userId = userId,
+            me = me,
+            loading = true,
+            sync = currentSync,
+            isDemo = repo.isDemo,
+            isTab = isTab,
+        )
+        else -> ProfileUiState(
+            userId = userId,
+            me = me,
+            loading = true,
+            sync = currentSync,
+            isDemo = repo.isDemo,
+            isTab = isTab,
+        )
+    }
+
+    ProfileContent(
+        state = uiState,
+        onBack = { navigator.back() },
+        onRetry = {
+            reloadKey++
+            scope.launch { repo.refresh() }
+        },
+        onEdit = { navigator.go(Route.EditProfile) },
+        onShare = { shareProfile(context, detail?.profile ?: me) },
+        onMessage = {
+            scope.launch {
+                repo.createRoom(listOf(userId))
+                    .onSuccess { navigator.go(Route.Chat(it)) }
+                    .onFailure { snackbar.show(it.serverText()) }
+            }
+        },
+        onAddFriend = { addFriend() },
+        onAcceptFriend = { acceptFriend() },
+        onCancelRequest = { cancelRequest() },
+        onRemoveFriend = { removeFriend() },
+        onFindFriends = { navigator.go(Route.FindFriends) },
+        onMention = { id -> if (id != userId) navigator.go(Route.Profile(id)) },
+        onStory = { storyId ->
+            val sourceKey = "profile-$userId"
+            val stories = (detail?.stories.orEmpty() + detail?.pins.orEmpty()).distinctBy { it.id }
+            StoryViewerSource.put(sourceKey, stories)
+            navigator.go(Route.StoryViewer(authorId = userId, storyId = storyId, source = sourceKey))
+        },
+        onReport = {
+            unsupported.show(
+                "Reporting a profile",
+                "Reports can't be sent from Android yet. To reach Apollo's review team, report this profile in the iPhone app.",
+            )
+        },
+        onBlock = {
+            val canRemove = relation == FriendRelation.Friend
+            unsupported.show(
+                "Blocking someone",
+                "Blocking isn't available on Android yet. You can remove this friend now, and block them in the iPhone app.",
+                altLabel = if (canRemove) "Remove friend" else null,
+                onAlt = if (canRemove) ({ showRemoveDialog = true }) else null,
+            )
+        },
+    )
+}
+
+private fun shareProfile(context: Context, profile: UserProfile?) {
+    if (profile == null) return
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, "I'm @${profile.username} on Apollo Social")
+    }
+    context.startActivity(Intent.createChooser(intent, "Share profile").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ProfileContent(
+    state: ProfileUiState,
+    onBack: () -> Unit = {},
+    onRetry: () -> Unit = {},
+    onEdit: () -> Unit = {},
+    onShare: () -> Unit = {},
+    onMessage: () -> Unit = {},
+    onAddFriend: () -> Unit = {},
+    onAcceptFriend: () -> Unit = {},
+    onCancelRequest: () -> Unit = {},
+    onRemoveFriend: () -> Unit = {},
+    onFindFriends: () -> Unit = {},
+    onMention: (String) -> Unit = {},
+    onStory: (String) -> Unit = {},
+    onReport: () -> Unit = {},
+    onBlock: () -> Unit = {},
+) {
+    val scheme = MaterialTheme.colorScheme
+    val profile = state.detail?.profile
+    Box(modifier = Modifier.fillMaxSize().background(scheme.surface)) {
+        when {
+            state.loading && profile == null -> CenterLoading(modifier = Modifier.fillMaxSize())
+            profile == null -> Column(modifier = Modifier.fillMaxSize()) {
+                OfflineBanner(sync = state.sync, onRetry = onRetry)
+                EmptyState(
+                    icon = R.drawable.ic_error,
+                    shape = MaterialShapes.SoftBurst,
+                    title = "Couldn't load this profile",
+                    body = state.error?.takeIf { it.isNotBlank() } ?: "Check your connection and try again.",
+                    button = "Try again",
+                    onButton = onRetry,
+                    isError = true,
+                )
+            }
+            else -> ProfileBody(
+                state = state,
+                profile = profile,
+                onBack = onBack,
+                onRetry = onRetry,
+                onEdit = onEdit,
+                onShare = onShare,
+                onMessage = onMessage,
+                onAddFriend = onAddFriend,
+                onAcceptFriend = onAcceptFriend,
+                onCancelRequest = onCancelRequest,
+                onRemoveFriend = onRemoveFriend,
+                onFindFriends = onFindFriends,
+                onMention = onMention,
+                onStory = onStory,
+                onReport = onReport,
+                onBlock = onBlock,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileBody(
+    state: ProfileUiState,
+    profile: UserProfile,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    onEdit: () -> Unit,
+    onShare: () -> Unit,
+    onMessage: () -> Unit,
+    onAddFriend: () -> Unit,
+    onAcceptFriend: () -> Unit,
+    onCancelRequest: () -> Unit,
+    onRemoveFriend: () -> Unit,
+    onFindFriends: () -> Unit,
+    onMention: (String) -> Unit,
+    onStory: (String) -> Unit,
+    onReport: () -> Unit,
+    onBlock: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val listState = rememberLazyListState()
+    val relation = friendRelation(profile.id, state.me?.id, state.appState)
+    val self = relation == FriendRelation.Self
+    val detail = state.detail
+    val showBar by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 180
+        }
+    }
+    val parallax = if (listState.firstVisibleItemIndex == 0) {
+        listState.firstVisibleItemScrollOffset.toFloat()
+    } else {
+        0f
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                bottom = profileBottomPadding(
+                    isTab = state.isTab,
+                    navigationBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                ),
+            ),
+        ) {
+            item {
+                ProfileHeader(
+                    state = state,
+                    profile = profile,
+                    relation = relation,
+                    self = self,
+                    parallax = parallax,
+                    onBack = onBack,
+                    onShare = onShare,
+                    onEdit = onEdit,
+                    onMessage = onMessage,
+                    onAddFriend = onAddFriend,
+                    onAcceptFriend = onAcceptFriend,
+                    onCancelRequest = onCancelRequest,
+                    onRemoveFriend = onRemoveFriend,
+                    onReport = onReport,
+                    onBlock = onBlock,
+                )
+            }
+            item {
+                OfflineBanner(sync = state.sync, onRetry = onRetry)
+            }
+            val friendCount = detail?.friendCount
+            if (friendCount != null) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (self) Modifier.clickable(onClick = onFindFriends) else Modifier)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_group),
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (friendCount == 1) "1 friend" else "$friendCount friends",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
+            }
+            val bio = detail?.bio
+            if (!bio.isNullOrBlank()) {
+                item {
+                    Text(
+                        text = bioWithLinks(bio, detail.bioMentions, scheme.primary, onMention),
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            val stories = detail?.stories.orEmpty()
+            if (stories.isNotEmpty()) {
+                item { SectionHeader(title = "Active stories") }
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(stories, key = { it.id }) { story ->
+                            StoryThumb(
+                                story = story,
+                                onClick = { onStory(story.id) },
+                            )
+                        }
+                    }
+                }
+            }
+            item { SectionHeader(title = "Pinned stories") }
+            val pins = detail?.pins.orEmpty()
+            if (pins.isEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_keep),
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "No pinned stories yet",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                items(pins.chunked(3)) { row ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        row.forEach { story ->
+                            StoryThumb(story = story, onClick = { onStory(story.id) })
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+        AnimatedVisibility(
+            visible = showBar,
+            enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+            exit = fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()),
+            modifier = Modifier.align(Alignment.TopStart),
+        ) {
+            Surface(color = scheme.surface, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .height(56.dp)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!self) {
+                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = onBack) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_arrow_back),
+                                contentDescription = "Back",
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    Text(
+                        text = profile.name,
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = onShare) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_share),
+                            contentDescription = "Share profile",
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileHeader(
+    state: ProfileUiState,
+    profile: UserProfile,
+    relation: FriendRelation,
+    self: Boolean,
+    parallax: Float,
+    onBack: () -> Unit,
+    onShare: () -> Unit,
+    onEdit: () -> Unit,
+    onMessage: () -> Unit,
+    onAddFriend: () -> Unit,
+    onAcceptFriend: () -> Unit,
+    onCancelRequest: () -> Unit,
+    onRemoveFriend: () -> Unit,
+    onReport: () -> Unit,
+    onBlock: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val fontScale = LocalDensity.current.fontScale
+    val density = LocalDensity.current
+    var contentHeightPx by remember { mutableStateOf(0) }
+    val contentHeight = with(density) { contentHeightPx.toDp() }
+    val model = if (state.hasAvatar) LocalRepo.current.avatarModel(profile.id, profile.revision) else null
+    val hasPhoto = model != null
+    var menuOpen by remember { mutableStateOf(false) }
+    var friendsMenuOpen by remember { mutableStateOf(false) }
+    var showRemove by remember { mutableStateOf(false) }
+
+    if (showRemove) {
+        ConfirmDialog(
+            title = "Remove friend?",
+            body = "This removes ${profile.name} from your friends.",
+            confirm = "Remove",
+            destructive = true,
+            onConfirm = {
+                showRemove = false
+                onRemoveFriend()
+            },
+            onDismiss = { showRemove = false },
+        )
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clipToBounds(),
+    ) {
+        val headerHeight = if (model != null) maxWidth * 1.05f else 280.dp
+        val bottomScrimHeight = if (hasPhoto) {
+            contentHeight + 16.dp + ProfileBottomScrim.FADE_ABOVE_CONTENT
+        } else {
+            headerHeight * 0.45f
+        }
+        val bottomScrimNameStop = if (hasPhoto && bottomScrimHeight > 0.dp) {
+            (ProfileBottomScrim.FADE_ABOVE_CONTENT / bottomScrimHeight).coerceIn(0f, 1f)
+        } else {
+            1f
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(headerHeight),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scheme.secondaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = initials(profile.name).take(1),
+                    style = MaterialTheme.typography.displayLargeEmphasized.copy(
+                        fontSize = 160.sp,
+                        lineHeight = 176.sp,
+                    ),
+                    color = scheme.onSecondaryContainer,
+                )
+            }
+            if (model != null) {
+                AsyncImage(
+                    model = model,
+                    contentDescription = "${profile.name}'s profile photo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationY = parallax * 0.5f
+                            scaleX = 1.12f
+                            scaleY = 1.12f
+                        },
+                )
+            }
+            // Keeps status bar icons readable over any photo; surface matches their light or dark style.
+            val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val scrimHeight = statusBar + ProfileTopScrim.FADE_BELOW_STATUS_BAR
+            val barStop = if (scrimHeight > 0.dp) (statusBar / scrimHeight).coerceIn(0f, 1f) else 1f
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(scrimHeight)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to scheme.surface.copy(alpha = ProfileTopScrim.ALPHA_TOP),
+                            barStop to scheme.surface.copy(alpha = ProfileTopScrim.ALPHA_BAR_BOTTOM),
+                            1f to Color.Transparent,
+                        ),
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(bottomScrimHeight)
+                    .background(
+                        if (hasPhoto) {
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                bottomScrimNameStop to scheme.surface.copy(alpha = ProfileBottomScrim.ALPHA_AT_NAME_TOP),
+                                1f to scheme.surface,
+                            )
+                        } else {
+                            Brush.verticalGradient(listOf(Color.Transparent, scheme.surface))
+                        },
+                    ),
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!self) {
+                    MediaIconButton(R.drawable.ic_arrow_back, "Back", onBack)
+                }
+                if (state.isDemo) DemoChip(Modifier.padding(start = 8.dp), media = true)
+                Spacer(Modifier.weight(1f))
+                MediaIconButton(R.drawable.ic_share, "Share profile", onShare)
+                if (!self) {
+                    Spacer(Modifier.width(8.dp))
+                    Box {
+                        MediaIconButton(
+                            R.drawable.ic_more_vert,
+                            "More options",
+                            onClick = { menuOpen = true },
+                        )
+                        ApolloMenuPopup(
+                            expanded = menuOpen,
+                            onDismiss = { menuOpen = false },
+                            groups = listOf(
+                                listOf(
+                                    ApolloMenuItem(
+                                        label = "Report profile",
+                                        onClick = onReport,
+                                        icon = R.drawable.ic_flag,
+                                        destructive = true,
+                                        unsupported = true,
+                                    ),
+                                    ApolloMenuItem(
+                                        label = "Block",
+                                        onClick = onBlock,
+                                        icon = R.drawable.ic_block,
+                                        destructive = true,
+                                        unsupported = true,
+                                    ),
+                                ),
+                            ),
+                        )
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(16.dp)
+                    .onSizeChanged { contentHeightPx = it.height },
+            ) {
+                val nameBlock: @Composable () -> Unit = {
+                    Column {
+                        NameWithBadge(
+                            name = profile.name,
+                            style = MaterialTheme.typography.headlineMediumEmphasized.copy(color = scheme.onSurface),
+                            verified = profile.verified == true,
+                        )
+                        Text(
+                            text = buildString {
+                                append("@${profile.username}")
+                                profile.age?.let { append(" · $it") }
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                val buttons: @Composable () -> Unit = {
+                    ProfileButtons(
+                        relation = relation,
+                        self = self,
+                        canMessage = profile.canMessage != false && state.detail?.canMessage != false,
+                        friendsMenuOpen = friendsMenuOpen,
+                        onFriendsMenu = { friendsMenuOpen = it },
+                        onEdit = onEdit,
+                        onMessage = onMessage,
+                        onAddFriend = onAddFriend,
+                        onAcceptFriend = onAcceptFriend,
+                        onCancelRequest = onCancelRequest,
+                        onRemove = { showRemove = true },
+                    )
+                }
+                if (fontScale >= 2f) {
+                    Column {
+                        nameBlock()
+                        Spacer(Modifier.height(12.dp))
+                        buttons()
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) { nameBlock() }
+                        Spacer(Modifier.width(8.dp))
+                        buttons()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileButtons(
+    relation: FriendRelation,
+    self: Boolean,
+    canMessage: Boolean,
+    friendsMenuOpen: Boolean,
+    onFriendsMenu: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+    onMessage: () -> Unit,
+    onAddFriend: () -> Unit,
+    onAcceptFriend: () -> Unit,
+    onCancelRequest: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val whiteButton = ButtonDefaults.buttonColors(
+        containerColor = Color.White,
+        contentColor = Color(0xFF181817),
+    )
+    val tonalMedia = ButtonDefaults.filledTonalButtonColors(
+        containerColor = MediaColors.control,
+        contentColor = Color.White,
+    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when {
+            self -> {
+                val editColors = ButtonDefaults.buttonColors(
+                    containerColor = scheme.primary,
+                    contentColor = scheme.onPrimary,
+                )
+                Button(shapes = ButtonDefaults.shapes(), onClick = onEdit, colors = editColors) { Text("Edit") }
+            }
+            relation == FriendRelation.Friend -> {
+                Box {
+                    FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = { onFriendsMenu(true) }, colors = tonalMedia) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_check),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Friends")
+                    }
+                    ApolloMenuPopup(
+                        expanded = friendsMenuOpen,
+                        onDismiss = { onFriendsMenu(false) },
+                        groups = listOf(
+                            listOf(
+                                ApolloMenuItem(
+                                    label = "Remove friend",
+                                    onClick = onRemove,
+                                    destructive = true,
+                                ),
+                            ),
+                        ),
+                    )
+                }
+                if (canMessage) {
+                    Button(shapes = ButtonDefaults.shapes(), onClick = onMessage, colors = whiteButton) { Text("Message") }
+                }
+            }
+            relation == FriendRelation.Incoming -> {
+                Button(shapes = ButtonDefaults.shapes(), onClick = onAcceptFriend, colors = whiteButton) { Text("Accept") }
+            }
+            relation == FriendRelation.Outgoing -> {
+                FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = onCancelRequest, colors = tonalMedia) { Text("Requested") }
+            }
+            else -> {
+                Button(shapes = ButtonDefaults.shapes(), onClick = onAddFriend, colors = whiteButton) { Text("Add friend") }
+            }
+        }
+    }
+}
+
+private fun bioWithLinks(
+    bio: String,
+    mentions: List<dev.blahaj.apollo.client.UserMention>,
+    linkColor: Color,
+    onMention: (String) -> Unit,
+): AnnotatedString {
+    val byHandle = mentions.associateBy { it.username.lowercase() }
+    val regex = Regex("@([A-Za-z0-9_.]+)")
+    return buildAnnotatedString {
+        var index = 0
+        for (match in regex.findAll(bio)) {
+            if (match.range.first > index) append(bio.substring(index, match.range.first))
+            val handle = match.groupValues[1].trimEnd('.')
+            val mention = byHandle[handle.lowercase()]
+            if (mention != null) {
+                withLink(
+                    LinkAnnotation.Clickable(
+                        tag = "mention-${mention.id}",
+                        styles = TextLinkStyles(style = SpanStyle(color = linkColor)),
+                        linkInteractionListener = { onMention(mention.id) },
+                    ),
+                ) { append(bio.substring(match.range.first, match.range.first + 1 + handle.length)) }
+                val dotLength = match.value.length - (1 + handle.length)
+                if (dotLength > 0) append(match.value.takeLast(dotLength))
+            } else {
+                append(match.value)
+            }
+            index = match.range.last + 1
+        }
+        if (index < bio.length) append(bio.substring(index))
+    }
+}
+
+/** Bottom list padding for the profile screen: toolbar clearance when it is a tab root, plus the navigation-bar inset once. */
+internal fun profileBottomPadding(isTab: Boolean, navigationBarInset: Dp): Dp =
+    (if (isTab) Space.toolbarClearance else 32.dp) + navigationBarInset
+
+/** Top scrim over the profile photo: holds enough alpha across the status bar for the clock to stay at 4.5:1 on any photo. */
+internal object ProfileTopScrim {
+    const val ALPHA_TOP = 0.92f
+    const val ALPHA_BAR_BOTTOM = 0.72f
+    val FADE_BELOW_STATUS_BAR = 16.dp
+}
+
+/** Bottom scrim over the profile photo: holds enough alpha behind the name for 4.5:1 on white and black photos. */
+internal object ProfileBottomScrim {
+    const val ALPHA_AT_NAME_TOP = 0.72f
+    val FADE_ABOVE_CONTENT = 96.dp
+}

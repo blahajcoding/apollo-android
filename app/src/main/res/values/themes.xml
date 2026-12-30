@@ -1,0 +1,7 @@
+<resources>
+    <attr name="colorControlNormal" format="color" />
+    <style name="Theme.Apollo" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#191816</item>
+        <item name="colorControlNormal">#FFC1BAB5</item>
+    </style>
+</resources>

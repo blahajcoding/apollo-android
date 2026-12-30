@@ -1,0 +1,112 @@
+package dev.blahaj.apollo.ui.compose_story
+
+import dev.blahaj.apollo.client.CreateStoryOptions
+import dev.blahaj.apollo.client.Story
+import dev.blahaj.apollo.client.StoryPollInput
+import dev.blahaj.apollo.data.ApolloRepository
+import java.util.Base64
+import kotlinx.coroutines.CancellationException
+
+object StoryPoster {
+    fun buildOptions(draft: StoryDraft, photoBase64: String?): CreateStoryOptions {
+        val textOnly = shouldSendTextOnly(draft)
+        val baseText = draft.layers.firstOrNull { it.kind == LAYER_TEXT && it.id == "text-base" }?.text?.trim()
+            ?: draft.layers.firstOrNull { it.kind == LAYER_TEXT }?.text?.trim()
+        val poll = draft.poll?.let { poll ->
+            val options = poll.options.map { it.trim() }.filter { it.isNotEmpty() }
+            StoryPollInput(
+                question = poll.question.trim(),
+                options = options,
+                x = poll.x,
+                y = poll.y,
+                scale = poll.scale,
+                rotation = poll.rotation,
+                aspect = poll.aspect,
+            )
+        }
+        return CreateStoryOptions(
+            photo = if (textOnly) null else photoBase64,
+            text = if (textOnly) baseText?.takeIf { it.isNotEmpty() } else null,
+            isPublic = draft.isPublic,
+            clientID = draft.clientId,
+            overlayText = if (textOnly) null else overlayText(draft),
+            poll = poll,
+            songLink = draft.song?.songLink,
+        )
+    }
+
+    /** The first try of a post: what was sent, and which of my stories existed before it. */
+    data class Attempt(val draft: StoryDraft, val knownIds: Set<String>)
+
+    /** @property olderVersion the first try had arrived after all, so edits made since then are not in the story. */
+    data class Posted(val id: String, val olderVersion: Boolean = false)
+
+    private fun myStories(repo: ApolloRepository): List<Story> {
+        val me = repo.me.value?.id ?: return emptyList()
+        return repo.state.value?.stories.orEmpty().filter { it.author == me }
+    }
+
+    fun firstAttempt(repo: ApolloRepository, draft: StoryDraft): Attempt =
+        Attempt(draft, myStories(repo).mapTo(HashSet()) { it.id })
+
+    /**
+     * Posts [draft]. When an [earlier] try failed, first looks whether it reached Apollo anyway (its reply can be lost), so nothing is
+     * posted twice. Either way the story ends up with the audience chosen now, or this reports a failure.
+     */
+    suspend fun postOrRecover(
+        repo: ApolloRepository,
+        draft: StoryDraft,
+        earlier: Attempt?,
+        bakeJpeg: suspend (StoryDraft) -> ByteArray?,
+    ): Result<Posted> {
+        if (earlier != null) {
+            repo.refresh()
+            val arrived = myStories(repo).firstOrNull { it.id !in earlier.knownIds }
+            if (arrived != null) {
+                val sameContent = earlier.draft.copy(isPublic = draft.isPublic) == draft
+                return withAudience(repo, arrived.id, arrived.public, draft.isPublic).map { Posted(it, olderVersion = !sameContent) }
+            }
+        }
+        var shownPublic: Boolean? = null
+        val id = post(repo, draft, onAudience = { shownPublic = it }, bakeJpeg = bakeJpeg).getOrElse { return Result.failure(it) }
+        return withAudience(repo, id, shownPublic ?: draft.isPublic, draft.isPublic).map { Posted(it) }
+    }
+
+    private suspend fun withAudience(repo: ApolloRepository, id: String, actual: Boolean, wanted: Boolean): Result<String> {
+        if (actual == wanted) return Result.success(id)
+        return repo.setStoryAudience(id, wanted).fold(
+            onSuccess = { Result.success(id) },
+            onFailure = {
+                val now = if (actual) "public" else "friends only"
+                Result.failure(IllegalStateException("Your story is posted, but it's still $now. Try again to change that."))
+            },
+        )
+    }
+
+    /**
+     * Posts [draft]; success is reported only when the server returns a non-blank story id.
+     * Every attempt reuses draft.clientId so a retry is idempotent on the server.
+     */
+    suspend fun post(
+        repo: ApolloRepository,
+        draft: StoryDraft,
+        onAudience: (Boolean?) -> Unit = {},
+        bakeJpeg: suspend (StoryDraft) -> ByteArray?,
+    ): Result<String> {
+        return try {
+            val jpeg = if (shouldSendTextOnly(draft)) null else bakeJpeg(draft)
+            val photoBase64 = jpeg?.let { Base64.getEncoder().encodeToString(it) }
+            val result = repo.createStory(buildOptions(draft, photoBase64))
+            result.mapCatching { response ->
+                val id = response.id.trim()
+                if (id.isEmpty()) throw IllegalStateException("Apollo didn't return a story id.")
+                onAudience(response.isPublic)
+                id
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
+        }
+    }
+}

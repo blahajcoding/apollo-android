@@ -1,0 +1,294 @@
+package dev.blahaj.apollo.ui.settings
+
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.blahaj.apollo.R
+import dev.blahaj.apollo.data.AppSettings
+import dev.blahaj.apollo.data.Appearance
+import dev.blahaj.apollo.ui.LocalNavigator
+import dev.blahaj.apollo.ui.components.ApolloTopBar
+import dev.blahaj.apollo.ui.components.Choice
+import dev.blahaj.apollo.ui.components.ConnectedChoice
+import dev.blahaj.apollo.ui.components.DemoChip
+import dev.blahaj.apollo.ui.components.SectionHeader
+import dev.blahaj.apollo.ui.theme.ApolloAccent
+import dev.blahaj.apollo.ui.theme.DefaultSwatchDark
+import dev.blahaj.apollo.ui.theme.DefaultSwatchLight
+import kotlinx.coroutines.launch
+
+data class CustomizeUiState(
+    val settings: AppSettings = AppSettings(),
+    val isDemo: Boolean = false,
+)
+
+@Composable
+fun CustomizeScreen() {
+    val navigator = LocalNavigator.current
+    val store = rememberSettingsStore()
+    val scope = rememberCoroutineScope()
+    val settings by store.settings.collectAsStateWithLifecycle()
+    CustomizeContent(
+        state = CustomizeUiState(settings = settings),
+        onBack = { navigator.back() },
+        onAppearance = { appearance -> scope.launch { store.setAppearance(appearance) } },
+        onAccent = { name -> scope.launch { store.setAccent(name) } },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun CustomizeContent(
+    state: CustomizeUiState,
+    onBack: () -> Unit = {},
+    onAppearance: (Appearance) -> Unit = {},
+    onAccent: (String) -> Unit = {},
+) {
+    val scheme = MaterialTheme.colorScheme
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val haptic = LocalHapticFeedback.current
+    val settings = state.settings
+    val isDark = scheme.surface.luminance() < 0.5f
+    val selectedAccent = ApolloAccent.entries.firstOrNull { it.name == settings.accent } ?: ApolloAccent.Dynamic
+
+    Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = scheme.surface,
+        topBar = {
+            ApolloTopBar(
+                title = "Customize",
+                scrollBehavior = scrollBehavior,
+                onBack = onBack,
+                actions = { if (state.isDemo) DemoChip() },
+            )
+        },
+    ) { inner ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(inner),
+            contentPadding = PaddingValues(bottom = 32.dp),
+        ) {
+            item { SectionHeader(title = "Appearance") }
+            item {
+                ConnectedChoice(
+                    options = listOf(
+                        Choice("System", R.drawable.ic_contrast),
+                        Choice("Light", R.drawable.ic_light_mode),
+                        Choice("Dark", R.drawable.ic_dark_mode),
+                    ),
+                    selected = settings.appearance.ordinal,
+                    onSelect = { index -> onAppearance(Appearance.entries[index]) },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    color = scheme.surfaceContainerLow,
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            Surface(
+                                shape = RoundedCornerShape(
+                                    topStart = 20.dp,
+                                    topEnd = 20.dp,
+                                    bottomEnd = 20.dp,
+                                    bottomStart = 6.dp,
+                                ),
+                                color = scheme.surfaceContainerHigh,
+                            ) {
+                                Text(
+                                    text = "Coffee tomorrow?",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(
+                                    topStart = 20.dp,
+                                    topEnd = 20.dp,
+                                    bottomEnd = 6.dp,
+                                    bottomStart = 20.dp,
+                                ),
+                                color = scheme.primaryContainer,
+                            ) {
+                                Text(
+                                    text = "See you at 10!",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = scheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            item { SectionHeader(title = "Accent color") }
+            item {
+                val accents = ApolloAccent.entries
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                ) {
+                    accents.forEachIndexed { index, accent ->
+                        val selected = accent == selectedAccent
+                        SegmentedListItem(
+                            selected = selected,
+                            onClick = {
+                                if (!selected) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    onAccent(accent.name)
+                                }
+                            },
+                            shapes = ListItemDefaults.segmentedShapes(index, accents.size),
+                            colors = ListItemDefaults.segmentedColors(containerColor = scheme.surfaceContainerHigh),
+                            leadingContent = { AccentSwatch(accent, isDark) },
+                            trailingContent = if (selected) {
+                                {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_check),
+                                        contentDescription = "Selected",
+                                        tint = scheme.onSurface,
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            supportingContent = accentSupporting(accent)?.let { supporting ->
+                                {
+                                    Text(
+                                        text = supporting,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = scheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                        ) {
+                            Text(
+                                text = accent.label,
+                                style = if (selected) {
+                                    MaterialTheme.typography.titleMediumEmphasized
+                                } else {
+                                    MaterialTheme.typography.titleMedium
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun accentSupporting(accent: ApolloAccent): String? = when (accent) {
+    ApolloAccent.Default -> "Orange in light mode, blue in dark mode"
+    ApolloAccent.Dynamic -> "Uses your Android colours"
+    else -> null
+}
+
+/** The wallpaper's own colour, not the active theme's: the swatch must look the same whichever accent is selected. */
+@Composable
+internal fun wallpaperPrimary(isDark: Boolean): Color {
+    val context = LocalContext.current
+    return (if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)).primary
+}
+
+@Composable
+private fun AccentSwatch(accent: ApolloAccent, isDark: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape),
+    ) {
+        when (accent) {
+            ApolloAccent.Default -> Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val light = Path().apply {
+                    moveTo(0f, 0f)
+                    lineTo(0f, h)
+                    lineTo(w, h)
+                    close()
+                }
+                val dark = Path().apply {
+                    moveTo(0f, 0f)
+                    lineTo(w, 0f)
+                    lineTo(w, h)
+                    close()
+                }
+                drawPath(dark, DefaultSwatchDark)
+                drawPath(light, DefaultSwatchLight)
+            }
+            ApolloAccent.Dynamic -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(wallpaperPrimary(isDark)),
+            )
+            ApolloAccent.Mono -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(if (isDark) Color.White else Color(0xFF181817)),
+            )
+            else -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(accent.swatch),
+            )
+        }
+    }
+}

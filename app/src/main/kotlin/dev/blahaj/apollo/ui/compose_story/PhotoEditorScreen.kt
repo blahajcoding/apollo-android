@@ -1,0 +1,1452 @@
+package dev.blahaj.apollo.ui.compose_story
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalFloatingToolbar
+import androidx.compose.material3.toShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import dev.blahaj.apollo.R
+import dev.blahaj.apollo.data.Photos
+import dev.blahaj.apollo.data.userMessage
+import dev.blahaj.apollo.ui.LocalNavigator
+import dev.blahaj.apollo.ui.LocalRepo
+import dev.blahaj.apollo.ui.LocalSnackbar
+import dev.blahaj.apollo.ui.LocalUnsupported
+import dev.blahaj.apollo.ui.components.ApolloSheet
+import dev.blahaj.apollo.ui.components.ButtonLoading
+import dev.blahaj.apollo.ui.components.Choice
+import dev.blahaj.apollo.ui.components.ConfirmDialog
+import dev.blahaj.apollo.ui.components.ConnectedChoice
+import dev.blahaj.apollo.ui.components.DemoChip
+import dev.blahaj.apollo.ui.components.MediaIconButton
+import dev.blahaj.apollo.ui.nav.Route
+import dev.blahaj.apollo.ui.nav.Tab
+import dev.blahaj.apollo.ui.theme.LayoutBackgrounds
+import dev.blahaj.apollo.ui.theme.MediaColors
+import dev.blahaj.apollo.ui.theme.StoryInks
+import dev.blahaj.apollo.ui.theme.emberBrush
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.min
+
+fun backgroundBitmapKey(path: String, rotation: Int, mirrored: Boolean): String = "$path|$rotation|$mirrored"
+
+data class EditorState(
+    val draft: StoryDraft,
+    val selectedId: String? = null,
+    val posting: Boolean = false,
+    val posted: Boolean = false,
+    val postError: String? = null,
+    val canUndo: Boolean = false,
+    val isDemo: Boolean = false,
+    val previewBitmaps: Map<String, ImageBitmap> = emptyMap(),
+    val compact: Boolean = false,
+)
+
+class EditorCallbacks(
+    val onBack: () -> Unit = {},
+    val onClose: () -> Unit = {},
+    val onCollaboratorsUnsupported: () -> Unit = {},
+    val onAddText: () -> Unit = {},
+    val onAddPhoto: () -> Unit = {},
+    val onOpenLayout: () -> Unit = {},
+    val onOpenPoll: () -> Unit = {},
+    val onOpenMusic: () -> Unit = {},
+    val onOpenMention: () -> Unit = {},
+    val onOpenMore: () -> Unit = {},
+    val onUndo: () -> Unit = {},
+    val onPost: () -> Unit = {},
+    val onAudienceChange: (Boolean) -> Unit = {},
+    val onSelect: (String?) -> Unit = {},
+    val onTransformStart: () -> Unit = {},
+    val onTransformLayer: (String, Double, Double, Double, Double) -> Unit = { _, _, _, _, _ -> },
+    val onTransformPoll: (Double, Double, Double, Double) -> Unit = { _, _, _, _ -> },
+    val onTransformEnd: (String, Boolean) -> Unit = { _, _ -> },
+    val onEditSelected: () -> Unit = {},
+    val onBringForward: () -> Unit = {},
+    val onDeleteSelected: () -> Unit = {},
+    val onPollAspect: (Double) -> Unit = {},
+)
+
+@Composable
+fun PhotoEditorScreen(draftId: String) {
+    val nav = LocalNavigator.current
+    val repo = LocalRepo.current
+    val snackbar = LocalSnackbar.current
+    val unsupported = LocalUnsupported.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val config = LocalConfiguration.current
+    val compact = config.screenHeightDp < 700
+    val store = remember(context) { StoryDraftStore(File(context.filesDir, "story_drafts")) }
+    val prefs = remember(context) { context.getSharedPreferences("story_prefs", Context.MODE_PRIVATE) }
+    val audience = remember(prefs) { SharedStoryAudiencePreference(prefs) }
+    val appState by repo.state.collectAsStateWithLifecycle()
+
+    var draft by remember(draftId) { mutableStateOf(store.load(draftId)) }
+    var undoStack by remember(draftId) { mutableStateOf<List<StoryDraft>>(emptyList()) }
+    var selectedId by remember(draftId) { mutableStateOf<String?>(null) }
+    var posting by remember(draftId) { mutableStateOf(false) }
+    var posted by remember(draftId) { mutableStateOf(false) }
+    var postError by remember(draftId) { mutableStateOf<String?>(null) }
+    var failedAttempt by remember(draftId) { mutableStateOf<StoryPoster.Attempt?>(null) }
+    var previewBitmaps by remember(draftId) { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
+    var showDiscard by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var showPollSheet by remember { mutableStateOf(false) }
+    var pollBeforeEdit by remember { mutableStateOf<DraftPoll?>(null) }
+    var showLayoutSheet by remember { mutableStateOf(false) }
+    var layoutEdit by remember { mutableStateOf<DraftLayout?>(null) }
+    var showMusicSheet by remember { mutableStateOf(false) }
+    var showMentionSheet by remember { mutableStateOf(false) }
+    var showTextSheet by remember { mutableStateOf(false) }
+    var editingTextLayerId by remember { mutableStateOf<String?>(null) }
+    var textSheetInitial by remember { mutableStateOf("") }
+
+    val bgPath = draft?.backgroundImagePath
+    val bgRotation = draft?.backgroundExifRotation ?: 0
+    val bgMirrored = draft?.backgroundMirrored == true
+    val currentBitmaps = rememberUpdatedState(previewBitmaps)
+    DisposableEffect(Unit) {
+        onDispose {
+            currentBitmaps.value.values.forEach { image ->
+                runCatching { image.asAndroidBitmap().recycle() }
+            }
+        }
+    }
+    LaunchedEffect(bgPath, bgRotation, bgMirrored) {
+        if (bgPath != null) {
+            val key = backgroundBitmapKey(bgPath, bgRotation, bgMirrored)
+            if (key !in previewBitmaps) {
+                val bitmap = StoryBakery.decodeDraftPhoto(context, bgPath, bgMirrored, Photos.SCREEN_EDGE)
+                if (bitmap != null) {
+                    previewBitmaps = previewBitmaps + (key to bitmap.asImageBitmap())
+                } else {
+                    postError = StoryBakery.UNREADABLE_PHOTO
+                }
+            }
+        }
+    }
+    val layerPaths = draft?.layers.orEmpty().mapNotNull { it.imagePath }.distinct()
+    LaunchedEffect(layerPaths) {
+        for (path in layerPaths) {
+            if (path !in previewBitmaps) {
+                val bitmap = StoryBakery.decodeDraftPhoto(context, path, false, Photos.SCREEN_EDGE)
+                if (bitmap != null) {
+                    previewBitmaps = previewBitmaps + (path to bitmap.asImageBitmap())
+                } else {
+                    postError = StoryBakery.UNREADABLE_PHOTO
+                }
+            }
+        }
+    }
+
+    fun updateDraft(recordUndo: Boolean, transform: (StoryDraft) -> StoryDraft) {
+        val current = draft ?: return
+        if (recordUndo) undoStack = (undoStack + current).takeLast(30)
+        val next = transform(current)
+        draft = next
+        store.save(next)
+    }
+
+    fun canPostDraft(value: StoryDraft): Boolean =
+        value.backgroundImagePath != null ||
+            value.layout != null ||
+            value.poll != null ||
+            value.song != null ||
+            value.layers.any { (it.kind == LAYER_TEXT && !it.text.isNullOrBlank()) || it.kind == LAYER_PHOTO }
+
+    fun pollValid(poll: DraftPoll?): Boolean =
+        poll != null && poll.question.trim().isNotEmpty() && poll.options.count { it.isNotBlank() } >= 2
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val extension = if (context.contentResolver.getType(uri)?.contains("png") == true) "png" else "jpg"
+            val copied = withContext(Dispatchers.IO) {
+                runCatching {
+                    val input = context.contentResolver.openInputStream(uri) ?: error("Couldn't read that photo.")
+                    store.copyToMedia(input, extension)
+                }.getOrNull()
+            }
+            if (copied == null) {
+                snackbar.show("Couldn't open that photo.")
+                return@launch
+            }
+            val layer = StoryLayer(
+                id = "photo-${store.newId().take(8)}",
+                kind = LAYER_PHOTO,
+                imagePath = copied.absolutePath,
+                x = 0.5,
+                y = 0.5,
+                scale = 1.0,
+                rotation = 0.0,
+            )
+            updateDraft(true) { it.copy(layers = it.layers + layer) }
+            selectedId = layer.id
+        }
+    }
+
+    fun applyReframe(action: ReframeAction) {
+        updateDraft(true) { current ->
+            when (action) {
+                ReframeAction.ZoomOut -> current.copy(backgroundZoom = (current.backgroundZoom / 1.25).coerceAtLeast(0.5))
+                ReframeAction.ZoomIn -> current.copy(backgroundZoom = (current.backgroundZoom * 1.25).coerceAtMost(4.0))
+                ReframeAction.Center -> current.copy(backgroundOffsetX = 0.0, backgroundOffsetY = 0.0)
+                ReframeAction.FillFrame -> current.copy(backgroundFit = BACKGROUND_FILL)
+                ReframeAction.FitToFrame -> current.copy(backgroundFit = BACKGROUND_FIT)
+            }
+        }
+    }
+
+    fun moveLayer(id: String, delta: Int) {
+        if (id == POLL_SELECTION_ID) return
+        updateDraft(true) { current ->
+            val index = current.layers.indexOfFirst { it.id == id }
+            val target = index + delta
+            if (index < 0 || target !in current.layers.indices) {
+                current
+            } else {
+                val mutable = current.layers.toMutableList()
+                val item = mutable.removeAt(index)
+                mutable.add(target, item)
+                current.copy(layers = mutable)
+            }
+        }
+    }
+
+    fun deleteLayer(id: String) {
+        if (id == POLL_SELECTION_ID) {
+            updateDraft(true) { it.copy(poll = null) }
+        } else {
+            updateDraft(true) { current -> current.copy(layers = current.layers.filterNot { it.id == id }) }
+        }
+        if (selectedId == id) selectedId = null
+    }
+
+    fun editSelected() {
+        val id = selectedId ?: return
+        val current = draft ?: return
+        if (id == POLL_SELECTION_ID) {
+            menuOpen = false
+            pollBeforeEdit = current.poll
+            undoStack = (undoStack + current).takeLast(30)
+            showPollSheet = true
+            return
+        }
+        val layer = current.layers.firstOrNull { it.id == id } ?: return
+        if (layer.kind == LAYER_TEXT) {
+            editingTextLayerId = id
+            textSheetInitial = layer.text.orEmpty()
+            showTextSheet = true
+        }
+    }
+
+    fun doPost() {
+        val current = draft ?: return
+        if (posting || posted) return
+        if (!canPostDraft(current)) {
+            snackbar.show("Add something to your story first.")
+            return
+        }
+        if (current.poll != null && !pollValid(current.poll)) {
+            pollBeforeEdit = current.poll
+            showPollSheet = true
+            snackbar.show("Finish your poll before posting.")
+            return
+        }
+        posting = true
+        postError = null
+        scope.launch {
+            val attempt = failedAttempt ?: StoryPoster.firstAttempt(repo, current)
+            val result = StoryPoster.postOrRecover(repo, current, failedAttempt) { StoryBakery.bakeJpeg(context, it) }
+            result.fold(
+                onSuccess = { story ->
+                    posting = false
+                    posted = true
+                    audience.lastPublic = current.isPublic
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    snackbar.show(
+                        when {
+                            story.olderVersion -> "Your story was already posted before your last changes."
+                            repo.isDemo -> "Story posted (demo)"
+                            else -> "Story posted"
+                        },
+                    )
+                    delay(600L)
+                    store.delete(current)
+                    nav.replaceWith(Route.Main)
+                    nav.selectTab(Tab.Chats)
+                },
+                onFailure = { error ->
+                    failedAttempt = attempt
+                    posting = false
+                    postError = error.userMessage()
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                },
+            )
+        }
+    }
+
+    val loaded = draft
+    if (loaded == null) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(Color.Black),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "This draft isn't available",
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = Color.White,
+                )
+                Spacer(Modifier.height(16.dp))
+                Button(shapes = ButtonDefaults.shapes(), onClick = { nav.back() }) { Text("Go back") }
+            }
+        }
+        return
+    }
+
+    BackHandler { showDiscard = true }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        PhotoEditorContent(
+            state = EditorState(
+                draft = loaded,
+                selectedId = selectedId,
+                posting = posting,
+                posted = posted,
+                postError = postError,
+                canUndo = undoStack.isNotEmpty() && !posting && !posted,
+                isDemo = repo.isDemo,
+                previewBitmaps = previewBitmaps,
+                compact = compact,
+            ),
+            callbacks = EditorCallbacks(
+                onBack = { showDiscard = true },
+                onClose = { showDiscard = true },
+                onCollaboratorsUnsupported = {
+                    unsupported.show(
+                        "Inviting collaborators",
+                        "Inviting collaborators isn't available on Android yet. You can @mention friends in your story text.",
+                    )
+                },
+                onAddText = {
+                    editingTextLayerId = null
+                    textSheetInitial = ""
+                    showTextSheet = true
+                },
+                onAddPhoto = {
+                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onOpenLayout = {
+                    layoutEdit = loaded.layout ?: DraftLayout(
+                        background = 0,
+                        caption = loaded.layers.firstOrNull { it.kind == LAYER_TEXT }?.text.orEmpty(),
+                        option = 0,
+                    )
+                    showLayoutSheet = true
+                },
+                onOpenPoll = {
+                    menuOpen = false
+                    pollBeforeEdit = loaded.poll
+                    if (loaded.poll == null) {
+                        val defaultPoll = DraftPoll(question = "", options = listOf("", ""))
+                        updateDraft(false) { it.copy(poll = defaultPoll) }
+                    } else {
+                        undoStack = (undoStack + loaded).takeLast(30)
+                    }
+                    showPollSheet = true
+                },
+                onOpenMusic = {
+                    menuOpen = false
+                    showMusicSheet = true
+                },
+                onOpenMention = {
+                    menuOpen = false
+                    showMentionSheet = true
+                },
+                onOpenMore = { menuOpen = true },
+                onUndo = {
+                    val previous = undoStack.lastOrNull() ?: return@EditorCallbacks
+                    undoStack = undoStack.dropLast(1)
+                    draft = previous
+                    store.save(previous)
+                },
+                onPost = { doPost() },
+                onAudienceChange = { isPublic ->
+                    updateDraft(false) { it.copy(isPublic = isPublic) }
+                    audience.lastPublic = isPublic
+                },
+                onSelect = { selectedId = it },
+                onTransformStart = {
+                    val current = draft
+                    if (current != null) undoStack = (undoStack + current).takeLast(30)
+                },
+                onTransformLayer = { id, x, y, scale, rotation ->
+                    updateDraft(false) { current ->
+                        current.copy(
+                            layers = current.layers.map { layer ->
+                                if (layer.id == id) layer.copy(x = x, y = y, scale = scale, rotation = rotation) else layer
+                            },
+                        )
+                    }
+                },
+                onTransformPoll = { x, y, scale, rotation ->
+                    updateDraft(false) { current ->
+                        val poll = current.poll ?: return@updateDraft current
+                        current.copy(poll = poll.copy(x = x, y = y, scale = scale, rotation = rotation))
+                    }
+                },
+                onTransformEnd = { id, nearDelete ->
+                    if (nearDelete) {
+                        deleteLayer(id)
+                    }
+                },
+                onEditSelected = { editSelected() },
+                onBringForward = {
+                    val id = selectedId ?: return@EditorCallbacks
+                    moveLayer(id, 1)
+                },
+                onDeleteSelected = {
+                    val id = selectedId ?: return@EditorCallbacks
+                    deleteLayer(id)
+                },
+                onPollAspect = { aspect ->
+                    val current = draft ?: return@EditorCallbacks
+                    val poll = current.poll ?: return@EditorCallbacks
+                    val clamped = aspect.coerceIn(0.25, 4.0)
+                    if (kotlin.math.abs(clamped - poll.aspect) > 0.02) {
+                        updateDraft(false) { it.copy(poll = poll.copy(aspect = clamped)) }
+                    }
+                },
+            ),
+            menu = {
+                DropdownMenuPopup(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    properties = androidx.compose.material3.MenuDefaults.DefaultMenuProperties,
+                ) {
+                    EditorOverflowMenu(
+                        layers = loaded.layers,
+                        hasPoll = loaded.poll != null,
+                        compact = compact,
+                        onReframe = { applyReframe(it) },
+                        onSelectLayer = { id ->
+                            selectedId = id
+                            menuOpen = false
+                        },
+                        onMoveLayer = { id, delta -> moveLayer(id, delta) },
+                        onDeleteLayer = { id -> deleteLayer(id) },
+                        onScreenshotLayout = {
+                            menuOpen = false
+                            layoutEdit = loaded.layout ?: DraftLayout(
+                                background = 0,
+                                caption = loaded.layers.firstOrNull { it.kind == LAYER_TEXT }?.text.orEmpty(),
+                                option = 0,
+                            )
+                            showLayoutSheet = true
+                        },
+                        onMention = {
+                            menuOpen = false
+                            showMentionSheet = true
+                        },
+                    )
+                }
+            },
+        )
+
+        if (showPollSheet) {
+            ApolloSheet(
+                title = "Poll",
+                onDismiss = {
+                    if (!pollValid(draft?.poll)) {
+                        updateDraft(false) { it.copy(poll = pollBeforeEdit) }
+                    }
+                    showPollSheet = false
+                },
+                fullHeight = false,
+                action = {
+                    Button(
+                        onClick = {
+                            if (pollValid(draft?.poll)) {
+                                showPollSheet = false
+                            }
+                        },
+                        enabled = pollValid(draft?.poll),
+                        shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(50)),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        modifier = Modifier.padding(end = 8.dp).height(40.dp),
+                    ) { Text("Done") }
+                },
+            ) {
+                val poll = draft?.poll
+                if (poll != null) {
+                    PollSheetContent(
+                        question = poll.question,
+                        options = poll.options,
+                        onQuestionChange = { value ->
+                            updateDraft(false) { current ->
+                                val existing = current.poll ?: return@updateDraft current
+                                current.copy(poll = existing.copy(question = value))
+                            }
+                        },
+                        onOptionsChange = { values ->
+                            updateDraft(false) { current ->
+                                val existing = current.poll ?: return@updateDraft current
+                                current.copy(poll = existing.copy(options = values))
+                            }
+                        },
+                    )
+                }
+            }
+        }
+
+        if (showLayoutSheet) {
+            val layout = layoutEdit ?: DraftLayout()
+            val backgroundBitmap = if (loaded.backgroundImagePath != null) {
+                previewBitmaps[backgroundBitmapKey(loaded.backgroundImagePath, loaded.backgroundExifRotation, loaded.backgroundMirrored)]
+            } else {
+                null
+            }
+            ApolloSheet(
+                title = "Screenshot layout",
+                onDismiss = { showLayoutSheet = false },
+                fullHeight = true,
+                action = {
+                    TextButton(
+                        shapes = ButtonDefaults.shapes(),
+                        onClick = {
+                            val applied = layoutEdit
+                            if (applied != null) {
+                                updateDraft(true) { current ->
+                                    current.copy(
+                                        layout = applied,
+                                        layers = current.layers.filterNot { it.kind == LAYER_TEXT && it.id == "text-base" },
+                                    )
+                                }
+                            }
+                            showLayoutSheet = false
+                        },
+                    ) { Text("Apply") }
+                },
+            ) {
+                ScreenshotLayoutSheetContent(
+                    layout = layout,
+                    backgroundBitmap = backgroundBitmap,
+                    onLayoutChange = { layoutEdit = it },
+                )
+            }
+        }
+
+        if (showMusicSheet) {
+            ApolloSheet(
+                title = "Music",
+                onDismiss = { showMusicSheet = false },
+                fullHeight = true,
+                action = {
+                    Button(
+                        onClick = { showMusicSheet = false },
+                        shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(50)),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        modifier = Modifier.padding(end = 8.dp).height(40.dp),
+                    ) { Text("Done") }
+                },
+            ) {
+                MusicSheetContent(
+                    selectedSong = loaded.song,
+                    onSongChange = { song ->
+                        updateDraft(true) { it.copy(song = song) }
+                    },
+                )
+            }
+        }
+
+        if (showMentionSheet) {
+            val friends = appState?.friends.orEmpty()
+            ApolloSheet(title = "Mention someone", onDismiss = { showMentionSheet = false }) {
+                MentionSheetContent(
+                    friends = friends,
+                    onSelect = { person ->
+                        val layer = StoryLayer(
+                            id = "text-${store.newId().take(8)}",
+                            kind = LAYER_TEXT,
+                            text = "@${person.username} ",
+                            x = 0.5,
+                            y = 0.6,
+                            scale = 1.0,
+                            rotation = 0.0,
+                        )
+                        updateDraft(true) { it.copy(layers = it.layers + layer) }
+                        selectedId = layer.id
+                        showMentionSheet = false
+                    },
+                )
+            }
+        }
+
+        if (showTextSheet) {
+            ApolloSheet(
+                title = if (editingTextLayerId != null) "Edit text" else "Add text",
+                onDismiss = {
+                    showTextSheet = false
+                    editingTextLayerId = null
+                },
+            ) {
+                TextLayerSheetContent(
+                    initialText = textSheetInitial,
+                    onConfirm = { value ->
+                        val editing = editingTextLayerId
+                        if (editing != null) {
+                            updateDraft(true) { current ->
+                                current.copy(
+                                    layers = current.layers.map { layer ->
+                                        if (layer.id == editing) layer.copy(text = value) else layer
+                                    },
+                                )
+                            }
+                        } else {
+                            val layer = StoryLayer(
+                                id = "text-${store.newId().take(8)}",
+                                kind = LAYER_TEXT,
+                                text = value,
+                                x = 0.5,
+                                y = 0.5,
+                                scale = 1.0,
+                                rotation = 0.0,
+                            )
+                            updateDraft(true) { it.copy(layers = it.layers + layer) }
+                            selectedId = layer.id
+                        }
+                        showTextSheet = false
+                        editingTextLayerId = null
+                    },
+                )
+            }
+        }
+
+        if (showDiscard) {
+            ConfirmDialog(
+                title = "Discard story?",
+                body = "This draft and its photos will be deleted.",
+                confirm = "Discard",
+                onConfirm = {
+                    showDiscard = false
+                    val current = draft
+                    if (current != null) store.delete(current)
+                    nav.back()
+                },
+                onDismiss = { showDiscard = false },
+                destructive = true,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun PhotoEditorContent(
+    state: EditorState,
+    callbacks: EditorCallbacks = EditorCallbacks(),
+    modifier: Modifier = Modifier,
+    menu: (@Composable () -> Unit)? = null,
+) {
+    val draft = state.draft
+    val density = LocalDensity.current
+    val scheme = MaterialTheme.colorScheme
+    var guideX by remember { mutableStateOf(false) }
+    var guideY by remember { mutableStateOf(false) }
+    var deleteTarget by remember { mutableStateOf(false) }
+    val hasPhotoBackdrop = draft.layout != null || draft.backgroundImagePath != null
+    val selectedLayer = draft.layers.firstOrNull { it.id == state.selectedId }
+    val selectedPoll = state.selectedId == POLL_SELECTION_ID && draft.poll != null
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize().background(Color.Black)) {
+        val canvasW = minOf(maxWidth, maxHeight * 9f / 16f)
+        val canvasH = canvasW * 16f / 9f
+        val canvasPxW = with(density) { canvasW.toPx() }
+        val canvasPxH = with(density) { canvasH.toPx() }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(canvasW, canvasH)
+                .clip(RoundedCornerShape(28.dp))
+                .background(Color.Black)
+                .pointerInput(Unit) {
+                    detectTapGestures { callbacks.onSelect(null) }
+                },
+        ) {
+            when {
+                draft.layout != null -> EditorLayoutScene(
+                    layout = draft.layout,
+                    bitmap = draft.backgroundImagePath?.let {
+                        state.previewBitmaps[backgroundBitmapKey(it, draft.backgroundExifRotation, draft.backgroundMirrored)]
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                draft.backgroundImagePath != null -> {
+                    val key = backgroundBitmapKey(draft.backgroundImagePath, draft.backgroundExifRotation, draft.backgroundMirrored)
+                    val bitmap = state.previewBitmaps[key]
+                    val bgModifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = draft.backgroundZoom.toFloat()
+                            scaleY = draft.backgroundZoom.toFloat()
+                            translationX = draft.backgroundOffsetX.toFloat() * canvasPxW
+                            translationY = draft.backgroundOffsetY.toFloat() * canvasPxH
+                        }
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = null,
+                            contentScale = if (draft.backgroundFit == BACKGROUND_FIT) ContentScale.Fit else ContentScale.Crop,
+                            modifier = bgModifier,
+                        )
+                    } else {
+                        AsyncImage(
+                            model = File(draft.backgroundImagePath),
+                            contentDescription = null,
+                            contentScale = if (draft.backgroundFit == BACKGROUND_FIT) ContentScale.Fit else ContentScale.Crop,
+                            modifier = bgModifier,
+                        )
+                    }
+                }
+                else -> Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind { drawRect(brush = emberBrush(size.width, size.height)) },
+                )
+            }
+
+            draft.layers.forEach { layer ->
+                EditorLayerItem(
+                    layer = layer,
+                    selected = state.selectedId == layer.id,
+                    canvasW = canvasW,
+                    canvasH = canvasH,
+                    canvasPxW = canvasPxW,
+                    canvasPxH = canvasPxH,
+                    showPlate = hasPhotoBackdrop,
+                    bitmaps = state.previewBitmaps,
+                    callbacks = callbacks,
+                    onGuides = { gx, gy, del ->
+                        guideX = gx
+                        guideY = gy
+                        deleteTarget = del
+                    },
+                )
+            }
+            if (draft.poll != null) {
+                EditorPollItem(
+                    poll = draft.poll!!,
+                    selected = selectedPoll,
+                    canvasW = canvasW,
+                    canvasPxW = canvasPxW,
+                    canvasPxH = canvasPxH,
+                    callbacks = callbacks,
+                    onGuides = { gx, gy, del ->
+                        guideX = gx
+                        guideY = gy
+                        deleteTarget = del
+                    },
+                )
+            }
+            if (guideX) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxHeight()
+                        .width(1.dp)
+                        .background(Color.White.copy(alpha = 0.7f)),
+                )
+            }
+            if (guideY) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color.White.copy(alpha = 0.7f)),
+                )
+            }
+        }
+
+        if (deleteTarget) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 120.dp)
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(scheme.errorContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_delete),
+                    contentDescription = "Drop here to delete",
+                    tint = scheme.onErrorContainer,
+                    modifier = Modifier.size(32.dp),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MediaIconButton(
+                icon = R.drawable.ic_arrow_back,
+                label = "Back",
+                onClick = callbacks.onBack,
+                enabled = !state.posting && !state.posted,
+            )
+            if (state.isDemo) DemoChip(media = true)
+            MediaIconButton(
+                icon = R.drawable.ic_group_add,
+                label = "Invite collaborators, not available on Android",
+                onClick = callbacks.onCollaboratorsUnsupported,
+                enabled = !state.posting && !state.posted,
+            )
+            Spacer(Modifier.weight(1f))
+            MediaIconButton(
+                icon = R.drawable.ic_close,
+                label = "Close editor",
+                onClick = callbacks.onClose,
+                enabled = !state.posting && !state.posted,
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            VerticalFloatingToolbar(
+                expanded = true,
+                colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
+                    toolbarContainerColor = MediaColors.control,
+                    toolbarContentColor = Color.White,
+                ),
+                shape = RoundedCornerShape(50),
+            ) {
+                RailButton(R.drawable.ic_text_fields, "Add text", !state.posting && !state.posted, callbacks.onAddText)
+                RailButton(R.drawable.ic_add_photo_alternate, "Add photo", !state.posting && !state.posted, callbacks.onAddPhoto)
+                if (!state.compact) {
+                    RailButton(R.drawable.ic_dashboard_customize, "Screenshot layout", !state.posting && !state.posted, callbacks.onOpenLayout)
+                }
+                RailButton(R.drawable.ic_bar_chart, "Add poll", !state.posting && !state.posted, callbacks.onOpenPoll)
+                RailButton(R.drawable.ic_music_note, "Add music", !state.posting && !state.posted, callbacks.onOpenMusic)
+                if (!state.compact) {
+                    RailButton(R.drawable.ic_alternate_email, "Mention someone", !state.posting && !state.posted, callbacks.onOpenMention)
+                }
+                Box {
+                    RailButton(R.drawable.ic_more_horiz, "More options", !state.posting && !state.posted, callbacks.onOpenMore)
+                    menu?.invoke()
+                }
+            }
+            if (state.canUndo) {
+                MediaIconButton(
+                    icon = R.drawable.ic_undo,
+                    label = "Undo",
+                    onClick = callbacks.onUndo,
+                    enabled = !state.posting && !state.posted,
+                )
+            }
+        }
+
+        if ((selectedLayer != null || selectedPoll) && !state.posting && !state.posted) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 84.dp)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(MediaColors.control),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val canEdit = selectedPoll || selectedLayer?.kind == LAYER_TEXT
+                if (canEdit) {
+                    PillAction(R.drawable.ic_edit, if (selectedPoll) "Edit poll" else "Edit text", callbacks.onEditSelected)
+                }
+                if (!selectedPoll) {
+                    PillAction(R.drawable.ic_arrow_upward, "Bring forward", callbacks.onBringForward)
+                }
+                PillAction(R.drawable.ic_delete, "Delete layer", callbacks.onDeleteSelected, tint = scheme.error)
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            state.postError?.let { message ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(scheme.errorContainer)
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_error),
+                        contentDescription = null,
+                        tint = scheme.onErrorContainer,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onErrorContainer,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        shapes = ButtonDefaults.shapes(),
+                        onClick = callbacks.onPost,
+                        enabled = !state.posting,
+                    ) {
+                        Text("Try again", color = scheme.onErrorContainer)
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ConnectedChoice(
+                    options = listOf(
+                        Choice("Friends", icon = R.drawable.ic_group, selectedIcon = R.drawable.ic_group_filled),
+                        Choice("Public", icon = R.drawable.ic_public, selectedIcon = R.drawable.ic_public),
+                    ),
+                    selected = if (draft.isPublic) 1 else 0,
+                    onSelect = { callbacks.onAudienceChange(it == 1) },
+                    onMedia = true,
+                    modifier = Modifier.weight(1f),
+                )
+                PostStoryButton(
+                    posting = state.posting,
+                    posted = state.posted,
+                    enabled = canPostEnabled(draft) && !state.posting && !state.posted,
+                    onClick = callbacks.onPost,
+                )
+            }
+        }
+    }
+}
+
+private fun canPostEnabled(draft: StoryDraft): Boolean =
+    draft.backgroundImagePath != null ||
+        draft.layout != null ||
+        draft.poll != null ||
+        draft.song != null ||
+        draft.layers.any { (it.kind == LAYER_TEXT && !it.text.isNullOrBlank()) || it.kind == LAYER_PHOTO }
+
+@Composable
+private fun RailButton(icon: Int, label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = null,
+            tint = Color.White.copy(alpha = if (enabled) 1f else 0.38f),
+            modifier = Modifier.size(24.dp),
+        )
+    }
+}
+
+@Composable
+private fun PillAction(icon: Int, label: String, onClick: () -> Unit, tint: Color = Color.White) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun PostStoryButton(posting: Boolean, posted: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(28.dp)),
+        contentPadding = PaddingValues(0.dp),
+        modifier = Modifier
+            .width(132.dp)
+            .height(56.dp)
+            .semantics {
+                if (posting) stateDescription = "Posting"
+            },
+    ) {
+        when {
+            posted -> Icon(
+                painter = painterResource(R.drawable.ic_check),
+                contentDescription = "Posted",
+                modifier = Modifier.size(24.dp),
+            )
+            posting -> {
+                val transition = rememberInfiniteTransition(label = "postSpin")
+                val rotation by transition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 360f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(900, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart,
+                    ),
+                    label = "postRotation",
+                )
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .graphicsLayer { rotationZ = rotation }
+                        .clip(MaterialShapes.Cookie9Sided.toShape())
+                        .background(scheme.onPrimary)
+                        .semantics { contentDescription = "Posting" },
+                )
+            }
+            else -> Text(
+                text = "Post story",
+                style = MaterialTheme.typography.labelLargeEmphasized,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditorLayoutScene(
+    layout: DraftLayout,
+    bitmap: ImageBitmap?,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LayoutBackgrounds[layout.background.coerceIn(LayoutBackgrounds.indices)]
+    val geometry = layoutGeometry(layout.option)
+    BoxWithConstraints(
+        modifier = modifier.background(Brush.verticalGradient(listOf(palette.top, palette.bottom))),
+    ) {
+        val w = maxWidth
+        val h = maxHeight
+        if (bitmap != null) {
+            val imageWidth = w * geometry.imageWFraction
+            val imageHeight = h * geometry.imageHFraction
+            Box(
+                modifier = Modifier
+                    .size(imageWidth, imageHeight)
+                    .offset(x = w * geometry.imageX - imageWidth / 2f, y = h * geometry.imageY - imageHeight / 2f)
+                    .clip(RoundedCornerShape((w.value * 0.045f).dp))
+                    .graphicsLayer { rotationZ = geometry.rotation },
+            ) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        if (layout.caption.isNotBlank()) {
+            val density = LocalDensity.current
+            val capped = min(density.fontScale, 1.3f)
+            val fontSize = (w.value * LAYOUT_CAPTION_SIZE_FRACTION * capped / density.fontScale).sp
+            Text(
+                text = layout.caption,
+                style = MaterialTheme.typography.titleMediumEmphasized.copy(
+                    fontSize = fontSize,
+                    lineHeight = fontSize * 1.16f,
+                    textAlign = TextAlign.Center,
+                ),
+                color = palette.ink,
+                modifier = Modifier
+                    .widthIn(max = w * 0.8f)
+                    .centerAt(w * geometry.captionX, h * geometry.captionY),
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditorLayerItem(
+    layer: StoryLayer,
+    selected: Boolean,
+    canvasW: Dp,
+    canvasH: Dp,
+    canvasPxW: Float,
+    canvasPxH: Float,
+    showPlate: Boolean,
+    bitmaps: Map<String, ImageBitmap>,
+    callbacks: EditorCallbacks,
+    onGuides: (Boolean, Boolean, Boolean) -> Unit,
+) {
+    val density = LocalDensity.current
+    val currentLayer = rememberUpdatedState(layer)
+    val currentCallbacks = rememberUpdatedState(callbacks)
+    val gestureModifier = Modifier
+        .placeCenter(layer.x.toFloat() * canvasPxW, layer.y.toFloat() * canvasPxH)
+        .graphicsLayer {
+            rotationZ = layer.rotation.toFloat()
+            scaleX = layer.scale.toFloat()
+            scaleY = layer.scale.toFloat()
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+        }
+        .pointerInput(layer.id, canvasPxW, canvasPxH) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                down.consume()
+                currentCallbacks.value.onSelect(layer.id)
+                val start = currentLayer.value
+                var x = start.x
+                var y = start.y
+                var scale = start.scale
+                var rotation = start.rotation
+                var moved = false
+                var undoStarted = false
+                while (true) {
+                    val event = awaitPointerEvent()
+                    if (event.changes.all { !it.pressed }) break
+                    val pan = event.calculatePan()
+                    val zoom = event.calculateZoom()
+                    val rot = event.calculateRotation()
+                    if (pan != Offset.Zero || zoom != 1f || rot != 0f) {
+                        if (!undoStarted) {
+                            undoStarted = true
+                            currentCallbacks.value.onTransformStart()
+                        }
+                        moved = true
+                        val screenPan = pan * scale.toFloat()
+                        x = (x + screenPan.x / canvasPxW).coerceIn(0.02, 0.98)
+                        y = (y + screenPan.y / canvasPxH).coerceIn(0.02, 0.98)
+                        val (snapX, guideSnapX) = snapToCenter(x)
+                        val (snapY, guideSnapY) = snapToCenter(y)
+                        x = snapX
+                        y = snapY
+                        scale = (scale * zoom).coerceIn(0.5, 4.0)
+                        rotation += rot
+                        currentCallbacks.value.onTransformLayer(layer.id, x, y, scale, rotation)
+                        onGuides(guideSnapX, guideSnapY, moved && y > 0.86)
+                    }
+                    event.changes.forEach { if (it.pressed) it.consume() }
+                }
+                onGuides(false, false, false)
+                if (moved) {
+                    currentCallbacks.value.onTransformEnd(layer.id, y > 0.86)
+                }
+            }
+        }
+        .then(
+            if (selected) {
+                Modifier.drawWithContent {
+                    drawContent()
+                    drawRect(
+                        color = Color.White,
+                        style = Stroke(
+                            width = 2.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f)),
+                            cap = StrokeCap.Round,
+                        ),
+                    )
+                }
+            } else {
+                Modifier
+            },
+        )
+
+    if (layer.kind == LAYER_PHOTO) {
+        val path = layer.imagePath
+        if (path != null) {
+            val bitmap = bitmaps[path]
+            val aspect = remember(path) {
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(path, options)
+                if (options.outHeight > 0 && options.outWidth > 0) options.outWidth.toFloat() / options.outHeight else 1f
+            }.let { if (bitmap != null && bitmap.height > 0) bitmap.width.toFloat() / bitmap.height else it }
+            val baseWidth = canvasW * PHOTO_LAYER_WIDTH_FRACTION
+            val baseHeight = baseWidth / aspect.coerceAtLeast(0.1f)
+            Box(
+                modifier = gestureModifier
+                    .size(baseWidth, baseHeight)
+                    .clip(RoundedCornerShape((canvasW.value * 0.03f).dp)),
+            ) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    AsyncImage(
+                        model = File(path),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    val inkColor = StoryInks.getOrElse(layer.ink) { StoryInks.first() }.second
+    val basePx = layerTextSizePx(canvasPxW, 1.0, layer.font)
+    val cappedScale = min(density.fontScale, 1.3f)
+    val fontSize = (basePx * cappedScale / (density.density * density.fontScale)).sp
+    val textAlign = when (layer.align) {
+        0 -> TextAlign.Start
+        2 -> TextAlign.End
+        else -> TextAlign.Center
+    }
+    val padH = (canvasW.value * 0.035f).dp
+    val padV = (canvasW.value * 0.02f).dp
+    Box(
+        modifier = gestureModifier
+            .clip(RoundedCornerShape((canvasW.value * 0.06f).dp))
+            .background(if (showPlate) MediaColors.textPlate else Color.Transparent)
+            .padding(horizontal = padH, vertical = padV),
+    ) {
+        Text(
+            text = layer.text.orEmpty(),
+            style = androidx.compose.ui.text.TextStyle(
+                fontFamily = layerStyleFontFamily(layer.font),
+                fontWeight = layerStyleWeight(layer.font),
+                fontStyle = if (layerStyleItalic(layer.font)) FontStyle.Italic else FontStyle.Normal,
+                fontSize = fontSize,
+                lineHeight = fontSize * 1.12f,
+                color = inkColor,
+                textAlign = textAlign,
+            ),
+            modifier = Modifier.widthIn(max = canvasW * 0.82f),
+        )
+    }
+}
+
+@Composable
+private fun EditorPollItem(
+    poll: DraftPoll,
+    selected: Boolean,
+    canvasW: Dp,
+    canvasPxW: Float,
+    canvasPxH: Float,
+    callbacks: EditorCallbacks,
+    onGuides: (Boolean, Boolean, Boolean) -> Unit,
+) {
+    val currentPoll = rememberUpdatedState(poll)
+    val currentCallbacks = rememberUpdatedState(callbacks)
+    val cardWidth = canvasW * POLL_WIDTH_FRACTION
+    val gestureModifier = Modifier
+        .placeCenter(poll.x.toFloat() * canvasPxW, poll.y.toFloat() * canvasPxH)
+        .width(cardWidth)
+        .graphicsLayer {
+            rotationZ = poll.rotation.toFloat()
+            scaleX = poll.scale.toFloat()
+            scaleY = poll.scale.toFloat()
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+        }
+        .onGloballyPositioned { coords ->
+            if (coords.size.width > 0) {
+                currentCallbacks.value.onPollAspect(coords.size.height.toDouble() / coords.size.width)
+            }
+        }
+        .pointerInput(canvasPxW, canvasPxH) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                down.consume()
+                currentCallbacks.value.onSelect(POLL_SELECTION_ID)
+                val start = currentPoll.value
+                var x = start.x
+                var y = start.y
+                var scale = start.scale
+                var rotation = start.rotation
+                var moved = false
+                var undoStarted = false
+                while (true) {
+                    val event = awaitPointerEvent()
+                    if (event.changes.all { !it.pressed }) break
+                    val pan = event.calculatePan()
+                    val zoom = event.calculateZoom()
+                    val rot = event.calculateRotation()
+                    if (pan != Offset.Zero || zoom != 1f || rot != 0f) {
+                        if (!undoStarted) {
+                            undoStarted = true
+                            currentCallbacks.value.onTransformStart()
+                        }
+                        moved = true
+                        val screenPan = pan * scale.toFloat()
+                        x = (x + screenPan.x / canvasPxW).coerceIn(0.02, 0.98)
+                        y = (y + screenPan.y / canvasPxH).coerceIn(0.02, 0.98)
+                        val (snapX, guideSnapX) = snapToCenter(x)
+                        val (snapY, guideSnapY) = snapToCenter(y)
+                        x = snapX
+                        y = snapY
+                        scale = (scale * zoom).coerceIn(0.5, 4.0)
+                        rotation += rot
+                        currentCallbacks.value.onTransformPoll(x, y, scale, rotation)
+                        onGuides(guideSnapX, guideSnapY, moved && y > 0.86)
+                    }
+                    event.changes.forEach { if (it.pressed) it.consume() }
+                }
+                onGuides(false, false, false)
+                if (moved) {
+                    currentCallbacks.value.onTransformEnd(POLL_SELECTION_ID, y > 0.86)
+                }
+            }
+        }
+        .then(
+            if (selected) {
+                Modifier.drawWithContent {
+                    drawContent()
+                    drawRect(
+                        color = Color.White,
+                        style = Stroke(
+                            width = 2.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f)),
+                            cap = StrokeCap.Round,
+                        ),
+                    )
+                }
+            } else {
+                Modifier
+            },
+        )
+    Box(modifier = gestureModifier) {
+        PollCard(
+            question = poll.question,
+            options = poll.options,
+            cardWidth = cardWidth,
+        )
+    }
+}

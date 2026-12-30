@@ -1,0 +1,823 @@
+package dev.blahaj.apollo.client
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.util.Base64
+import java.util.Date
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlin.math.floor
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
+import okhttp3.OkHttpClient
+
+sealed class PollStateResult {
+    data object NotModified : PollStateResult()
+    data class Updated(val state: AppState) : PollStateResult()
+}
+
+private const val CONFLICT_MARKER = "Your note changed. Reopen it to try again."
+private const val CONFLICT_MESSAGE =
+    "Your note changed. Reopen it to try again. A note already exists and cannot be changed directly. " +
+        "Delete the existing note first (deleteNote / apollo_delete_note) or wait until it expires " +
+        "(about 24 hours after creation)."
+
+private val NUMERIC_DATE_REGEX = Regex("^\\d+(\\.\\d+)?$")
+
+class ApolloClient(
+    token: String? = null,
+    val baseUrl: String = DEFAULT_APOLLO_BASE_URL,
+    http: OkHttpClient = OkHttpClient(),
+) {
+    @Volatile
+    var token: String? = token
+
+    val http: OkHttpClient = http.newBuilder()
+        .callTimeout(DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
+    private val videoHttp: OkHttpClient = this.http.newBuilder()
+        .callTimeout(VIDEO_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .build()
+
+    private val transport = ApolloHttpTransport(
+        baseUrl = baseUrl,
+        tokenProvider = { this.token },
+        jsonClient = this.http,
+        videoClient = videoHttp,
+    )
+
+    @Volatile
+    private var cachedEtag: String? = null
+
+    @Volatile
+    private var cachedState: AppState? = null
+
+    fun getCachedEtag(): String? = cachedEtag
+
+    fun getCachedState(): AppState? = cachedState
+
+    suspend fun createChallenge(): String {
+        val res = transport.requestJson(
+            method = "POST",
+            path = "/challenge",
+            body = buildJsonObject { },
+            requireAuth = false,
+        )
+        val obj = parseElement(res.body) as? JsonObject
+        val nonce = (obj?.get("nonce") as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (nonce == null) throw IllegalStateException("POST /challenge did not return a string nonce.")
+        return nonce
+    }
+
+    suspend fun login(provider: String, idToken: String): String {
+        val res = transport.requestJson(
+            method = "POST",
+            path = "/login",
+            body = buildJsonObject {
+                put("provider", provider)
+                put("token", idToken)
+            },
+            requireAuth = false,
+        )
+        val obj = parseElement(res.body) as? JsonObject
+        val sessionToken = (obj?.get("token") as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (sessionToken == null) throw IllegalStateException("POST /login did not return a session token.")
+        return sessionToken
+    }
+
+    suspend fun getMe(): UserProfile? {
+        val res = transport.requestJson("GET", "/me")
+        val element = parseElement(res.body)
+            ?: throw IllegalStateException("Unexpected response shape from GET /me: expected UserProfile.")
+        return unwrapUserProfile(element, "GET /me", allowNull = true)
+    }
+
+    suspend fun setProfile(
+        name: String? = null,
+        username: String? = null,
+        birthday: String? = null,
+        avatarJpeg: ByteArray? = null,
+    ): UserProfile {
+        var resolvedName = name
+        var resolvedUsername = username
+        var resolvedBirthday = birthday
+        if (resolvedName == null || resolvedUsername == null || resolvedBirthday == null) {
+            val current = getMe()
+            if (current != null) {
+                if (resolvedName == null) resolvedName = current.name
+                if (resolvedUsername == null) resolvedUsername = current.username
+                if (resolvedBirthday == null) resolvedBirthday = current.birthday
+            }
+        }
+        val body = buildJsonObject {
+            resolvedName?.let { put("name", it) }
+            resolvedUsername?.let { put("username", it) }
+            resolvedBirthday?.let { put("birthday", it) }
+            avatarJpeg?.let { put("avatar", Base64.getEncoder().encodeToString(it)) }
+        }
+        val res = transport.requestJson("PUT", "/me", body = body)
+        val element = parseElement(res.body)
+            ?: throw IllegalStateException("Unexpected response shape from PUT /me: expected UserProfile.")
+        return unwrapUserProfile(element, "PUT /me", allowNull = false)!!
+    }
+
+    suspend fun setBio(bio: String): List<UserMention> {
+        val res = transport.requestJson("POST", "/me/bio", body = buildJsonObject { put("bio", bio) })
+        val element = parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /me/bio returned an invalid payload.")
+        return try {
+            decodeTolerant(SetBioResponse.serializer(), element).bioMentions
+        } catch (e: Exception) {
+            throw IllegalStateException("POST /me/bio returned an invalid payload.", e)
+        }
+    }
+
+    suspend fun pollState(roomId: String? = null, ignoreCachedEtag: Boolean = false): PollStateResult {
+        val headers = LinkedHashMap<String, String>()
+        val effectiveEtag = if (ignoreCachedEtag) null else cachedEtag
+        if (!effectiveEtag.isNullOrEmpty()) {
+            headers["If-None-Match"] = effectiveEtag
+        }
+        if (!roomId.isNullOrEmpty()) {
+            headers["X-Huddle-Room"] = roomId.lowercase()
+        }
+        val res = transport.requestJson("GET", "/state", headers = headers)
+        if (res.status == 304) {
+            return PollStateResult.NotModified
+        }
+        val element = parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("GET /state returned an empty or non-object payload.")
+        val state = try {
+            decodeTolerant(AppState.serializer(), element)
+        } catch (e: Exception) {
+            throw IllegalStateException("GET /state returned an invalid payload.", e)
+        }
+        cachedEtag = res.etag
+        cachedState = state
+        return PollStateResult.Updated(state)
+    }
+
+    private suspend fun ensureState(forceRefresh: Boolean = false, roomId: String? = null): AppState {
+        val result = pollState(roomId = roomId, ignoreCachedEtag = forceRefresh || cachedState == null)
+        if (result is PollStateResult.Updated) return result.state
+        cachedState?.let { return it }
+        val fresh = pollState(roomId = roomId, ignoreCachedEtag = true)
+        if (fresh is PollStateResult.Updated) return fresh.state
+        throw IllegalStateException("GET /state returned 304 Not Modified without a cached snapshot.")
+    }
+
+    suspend fun listRooms(forceRefresh: Boolean = false): List<Room> =
+        ensureState(forceRefresh = forceRefresh).rooms
+
+    suspend fun createRoom(members: List<String>): String {
+        val body = buildJsonObject {
+            put("members", kotlinx.serialization.json.buildJsonArray { for (member in members) add(member) })
+        }
+        val res = transport.requestJson("POST", "/rooms", body = body)
+        val obj = parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /rooms returned an invalid payload.")
+        val id = (obj["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (id == null) throw IllegalStateException("POST /rooms did not return a room id.")
+        return id
+    }
+
+    suspend fun sendMessage(
+        roomId: String,
+        text: String? = null,
+        photoJpeg: ByteArray? = null,
+        snap: Boolean? = null,
+        gifId: String? = null,
+        reply: MessageQuote? = null,
+        mentions: List<UserMention>? = null,
+        clientId: String = UUID.randomUUID().toString(),
+    ): Long? {
+        if (text.isNullOrEmpty() && (photoJpeg == null || photoJpeg.isEmpty()) && gifId.isNullOrEmpty()) {
+            throw IllegalArgumentException("sendMessage requires at least one of text, photo, or gifID.")
+        }
+        val normalizedId = encodeUriComponent(roomId.lowercase())
+        val body = buildJsonObject {
+            put("clientID", clientId)
+            put("autoRead", true)
+            put("requestReceipts", true)
+            text?.let { put("text", it) }
+            photoJpeg?.let { put("photo", Base64.getEncoder().encodeToString(it)) }
+            snap?.let { put("snap", it) }
+            gifId?.let { put("gifID", it) }
+            reply?.let { put("reply", ApolloJson.encodeToJsonElement(MessageQuote.serializer(), it)) }
+            mentions?.let {
+                put("mentions", ApolloJson.encodeToJsonElement(ListSerializer(UserMention.serializer()), it))
+            }
+        }
+        val res = transport.requestJson("POST", "/rooms/$normalizedId", body = body)
+        val obj = parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /rooms/$normalizedId returned an invalid payload.")
+        return parseNullableLong(obj["seq"])
+    }
+
+    suspend fun getRoomHistory(roomId: String, before: Long? = null): RoomHistoryResponse {
+        val normalizedId = encodeUriComponent(roomId.lowercase())
+        val body = buildJsonObject {
+            before?.let { put("before", it) }
+        }
+        val res = transport.requestJson("POST", "/rooms/$normalizedId/history", body = body)
+        val element = parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /rooms/$normalizedId/history returned an invalid payload.")
+        return try {
+            decodeTolerant(RoomHistoryResponse.serializer(), element)
+        } catch (e: Exception) {
+            throw IllegalStateException("POST /rooms/$normalizedId/history returned an invalid payload.", e)
+        }
+    }
+
+    suspend fun reactMessage(seq: Long, reaction: String): List<MessageReaction> {
+        val id = encodeUriComponent(seq.toString())
+        val res = transport.requestJson("POST", "/messages/$id/reaction", body = buildJsonObject {
+            put("reaction", reaction)
+        })
+        val element = parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /messages/$id/reaction returned an invalid payload.")
+        return try {
+            decodeTolerant(ApiReply.serializer(), element).reactions
+        } catch (e: Exception) {
+            throw IllegalStateException("POST /messages/$id/reaction returned an invalid payload.", e)
+        }
+    }
+
+    suspend fun unsendMessage(seq: Long) {
+        val id = encodeUriComponent(seq.toString())
+        val res = transport.requestJson("POST", "/messages/$id/unsend", body = buildJsonObject { })
+        parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /messages/$id/unsend returned an invalid payload.")
+    }
+
+    suspend fun listNotes(forceRefresh: Boolean = false): List<Note> =
+        ensureState(forceRefresh = forceRefresh).notes
+
+    suspend fun setNote(text: String): Note {
+        if (text.isBlank() || text.length > 60) {
+            throw IllegalArgumentException("setNote requires a non-empty note of up to 60 characters.")
+        }
+        val res = try {
+            transport.requestJson("POST", "/me/note", body = buildJsonObject { put("text", text) })
+        } catch (e: ApolloApiException) {
+            if (e.apiMessage?.contains(CONFLICT_MARKER) == true) {
+                throw ApolloApiException(e.status, e.path, CONFLICT_MESSAGE, e.body)
+            }
+            throw e
+        }
+        val element = parseElement(res.body)
+        if (element is JsonObject) {
+            val error = element["error"]
+            if (error is JsonPrimitive && error.isString && error.content.contains(CONFLICT_MARKER)) {
+                throw ApolloApiException(
+                    status = res.status,
+                    path = "/me/note",
+                    apiMessage = CONFLICT_MESSAGE,
+                    body = res.body?.takeIf { it.isNotEmpty() },
+                )
+            }
+            val note = element["note"]
+            if (note is JsonObject && (note["id"] as? JsonPrimitive)?.isString == true) {
+                return try {
+                    decodeTolerant(Note.serializer(), note)
+                } catch (e: Exception) {
+                    throw IllegalStateException("POST /me/note returned an invalid payload.", e)
+                }
+            }
+        }
+        throw IllegalStateException("POST /me/note returned an invalid payload.")
+    }
+
+    suspend fun deleteNote(noteId: String) {
+        if (noteId.isBlank()) {
+            throw IllegalArgumentException("deleteNote requires a non-empty noteId.")
+        }
+        val res = transport.requestJson("POST", "/me/note", body = buildJsonObject { put("remove", noteId) })
+        val obj = parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /me/note (delete) returned an invalid payload.")
+        val ok = obj["ok"]
+        if (ok !is JsonPrimitive || ok is JsonNull || ok.isString || ok.content != "true") {
+            throw IllegalStateException("POST /me/note (delete) returned an invalid payload.")
+        }
+    }
+
+    suspend fun voteNote(noteId: String, vote: Int): VoteNoteResponse {
+        if (noteId.isBlank() || noteId == "." || noteId == "..") {
+            throw IllegalArgumentException("voteNote requires a valid non-empty noteId.")
+        }
+        if (vote != 1 && vote != -1 && vote != 0) {
+            throw IllegalArgumentException("voteNote requires vote to be 1 (upvote), -1 (downvote), or 0 (clear vote).")
+        }
+        val path = "/notes/${encodeUriComponent(noteId)}/vote"
+        val res = transport.requestJson("POST", path, body = buildJsonObject { put("vote", vote) })
+        val obj = parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST $path returned an invalid payload.")
+        if (!isJsonNumber(obj["score"]) || !isJsonNumber(obj["vote"])) {
+            throw IllegalStateException("POST $path returned an invalid payload.")
+        }
+        return try {
+            decodeTolerant(VoteNoteResponse.serializer(), obj)
+        } catch (e: Exception) {
+            throw IllegalStateException("POST $path returned an invalid payload.", e)
+        }
+    }
+
+    suspend fun listStories(forceRefresh: Boolean = false): List<Story> =
+        ensureState(forceRefresh = forceRefresh).stories
+
+    suspend fun createStory(options: CreateStoryOptions): CreateStoryResponse {
+        if (options.photo.isNullOrEmpty() && options.text.isNullOrEmpty() && options.poll == null) {
+            throw IllegalArgumentException("createStory requires at least one of photo (base64 JPEG), text, or poll.")
+        }
+        if (options.songLink != null && options.musicId != null) {
+            throw IllegalArgumentException("createStory cannot specify both songLink and musicId.")
+        }
+        val body = buildJsonObject {
+            put("public", options.isPublic ?: false)
+            put("clientID", options.clientID ?: UUID.randomUUID().toString())
+            options.photo?.let { put("photo", it) }
+            options.text?.let { put("text", it) }
+            options.overlayText?.let { put("overlayText", it) }
+            options.notifyTags?.let {
+                put("notifyTags", kotlinx.serialization.json.buildJsonArray { for (tag in it) add(tag) })
+            }
+            options.poll?.let { poll ->
+                val question = poll.question.trim()
+                val pollOptions = poll.options.map { it.trim() }.filter { it.isNotEmpty() }
+                if (question.isEmpty()) {
+                    throw IllegalArgumentException("createStory poll requires a non-empty question.")
+                }
+                if (pollOptions.size < 2 || pollOptions.size > 4) {
+                    throw IllegalArgumentException("createStory poll requires between 2 and 4 non-empty options.")
+                }
+                put("poll", buildJsonObject {
+                    put("question", question)
+                    put("options", kotlinx.serialization.json.buildJsonArray { for (option in pollOptions) add(option) })
+                    put("x", poll.x ?: 0.5)
+                    put("y", poll.y ?: 0.5)
+                    put("scale", poll.scale ?: 1.0)
+                    put("rotation", poll.rotation ?: 0.0)
+                    put("aspect", poll.aspect ?: 0.75)
+                })
+            }
+            options.songLink?.let { put("songLink", parseAppleMusicSongLink(it).songLink) }
+            options.musicId?.let { put("musicId", it) }
+            options.musicVolume?.let { put("musicVolume", it) }
+            options.originalVolume?.let { put("originalVolume", it) }
+        }
+        val res = transport.requestJson("POST", "/stories", body = body)
+        val obj = parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /stories did not return a story id.")
+        val id = (obj["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (id == null) throw IllegalStateException("POST /stories did not return a story id.")
+        return try {
+            decodeTolerant(CreateStoryResponse.serializer(), obj)
+        } catch (e: Exception) {
+            throw IllegalStateException("POST /stories did not return a story id.", e)
+        }
+    }
+
+    suspend fun getPollResults(storyId: String): StoryPollReadResult {
+        requireValidStoryId(storyId, "getPollResults")
+        val path = "/stories/${encodeUriComponent(storyId)}/poll"
+        val res = transport.requestJson("GET", path)
+        val obj = parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("GET $path returned an invalid payload.")
+        if (!isJsonBoolean(obj["closed"])) {
+            throw IllegalStateException("GET $path returned an invalid payload.")
+        }
+        if (obj.containsKey("choice")) {
+            val choice = obj["choice"]
+            if (choice !is JsonNull && !isJsonNumber(choice)) {
+                throw IllegalStateException("GET $path returned an invalid payload.")
+            }
+        }
+        if (obj.containsKey("counts")) {
+            val counts = obj["counts"]
+            if (counts !is JsonArray || !counts.all { isJsonNumber(it) }) {
+                throw IllegalStateException("GET $path returned an invalid payload.")
+            }
+        }
+        return try {
+            decodeTolerant(StoryPollReadResult.serializer(), obj)
+        } catch (e: Exception) {
+            throw IllegalStateException("GET $path returned an invalid payload.", e)
+        }
+    }
+
+    suspend fun votePoll(storyId: String, choice: Int): StoryPollResult {
+        requireValidStoryId(storyId, "votePoll")
+        if (choice < 0) {
+            throw IllegalArgumentException("votePoll requires choice to be a non-negative integer option index.")
+        }
+        val path = "/stories/${encodeUriComponent(storyId)}/poll"
+        val res = transport.requestJson("POST", path, body = buildJsonObject { put("choice", choice) })
+        val obj = parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST $path returned an invalid payload.")
+        if (!isJsonBoolean(obj["closed"])) {
+            throw IllegalStateException("POST $path returned an invalid payload.")
+        }
+        if (!obj.containsKey("choice")) {
+            throw IllegalStateException("POST $path returned an invalid payload.")
+        }
+        val resultChoice = obj["choice"]
+        if (resultChoice !is JsonNull && !isJsonNumber(resultChoice)) {
+            throw IllegalStateException("POST $path returned an invalid payload.")
+        }
+        val counts = obj["counts"]
+        if (counts !is JsonArray || !counts.all { isJsonNumber(it) }) {
+            throw IllegalStateException("POST $path returned an invalid payload.")
+        }
+        return try {
+            decodeTolerant(StoryPollResult.serializer(), obj)
+        } catch (e: Exception) {
+            throw IllegalStateException("POST $path returned an invalid payload.", e)
+        }
+    }
+
+    suspend fun deleteStory(storyId: String) {
+        requireValidStoryId(storyId, "deleteStory")
+        val normalizedId = encodeUriComponent(storyId)
+        val res = transport.requestJson("POST", "/stories/$normalizedId", body = buildJsonObject {
+            put("action", "delete")
+        })
+        parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /stories/$normalizedId (delete) returned an invalid payload.")
+    }
+
+    suspend fun setStoryAudience(storyId: String, public: Boolean) {
+        requireValidStoryId(storyId, "setStoryAudience")
+        val normalizedId = encodeUriComponent(storyId)
+        val res = transport.requestJson("POST", "/stories/$normalizedId", body = buildJsonObject {
+            put("action", "audience")
+            put("public", public)
+        })
+        parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /stories/$normalizedId returned an invalid payload.")
+    }
+
+    suspend fun setStoryPinned(storyId: String, pinned: Boolean) {
+        requireValidStoryId(storyId, "setStoryPinned")
+        val normalizedId = encodeUriComponent(storyId)
+        val res = transport.requestJson("POST", "/stories/$normalizedId", body = buildJsonObject {
+            put("action", "pin")
+            put("pinned", pinned)
+        })
+        parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /stories/$normalizedId returned an invalid payload.")
+    }
+
+    suspend fun getStoryMedia(
+        storyId: String,
+        options: GetStoryMediaOptions = GetStoryMediaOptions(),
+    ): StoryMedia {
+        requireValidStoryId(storyId, "getStoryMedia")
+        var path = "/stories/${encodeUriComponent(storyId)}"
+        if (!options.thumbnailOnly) {
+            val state = ensureState()
+            val story = state.stories.firstOrNull { it.id.equals(storyId, ignoreCase = true) }
+            if (story?.video == true) path += "/video"
+        }
+        val res = transport.requestBinary(path)
+        return toStoryMedia(res.data, res.contentType)
+    }
+
+    suspend fun getStoryViewers(storyId: String): List<StoryViewer> {
+        val normalizedId = encodeUriComponent(storyId)
+        val res = transport.requestJson("GET", "/stories/$normalizedId/viewers")
+        val element = parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("GET /stories/$normalizedId/viewers returned an invalid payload.")
+        return try {
+            decodeTolerant(StoryViewersResponse.serializer(), element).viewers
+        } catch (e: Exception) {
+            throw IllegalStateException("GET /stories/$normalizedId/viewers returned an invalid payload.", e)
+        }
+    }
+
+    suspend fun listEvents(forceRefresh: Boolean = false): List<MeetupEvent> =
+        ensureState(forceRefresh = forceRefresh).events
+
+    suspend fun getProfile(userId: String): ProfileDetailResponse {
+        val normalizedId = encodeUriComponent(userId)
+        val res = transport.requestJson("GET", "/profiles/$normalizedId")
+        val element = parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("GET /profiles/$normalizedId returned an invalid payload.")
+        return try {
+            decodeTolerant(ProfileDetailResponse.serializer(), element)
+        } catch (e: Exception) {
+            throw IllegalStateException("GET /profiles/$normalizedId returned an invalid payload.", e)
+        }
+    }
+
+    suspend fun findUser(username: String): UserProfile {
+        val res = transport.requestJson("POST", "/find", body = buildJsonObject { put("username", username) })
+        val element = parseElement(res.body)
+            ?: throw IllegalStateException("Unexpected response shape from POST /find: expected UserProfile.")
+        return unwrapUserProfile(element, "POST /find", allowNull = false)!!
+    }
+
+    suspend fun discoverUsers(query: String? = null, cursor: String? = null): DiscoverResponse {
+        val body = buildJsonObject {
+            query?.let { put("query", it) }
+            cursor?.let { put("cursor", it) }
+        }
+        val res = transport.requestJson("POST", "/discover", body = body)
+        val element = parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /discover returned an invalid payload.")
+        return try {
+            decodeTolerant(DiscoverResponse.serializer(), element)
+        } catch (e: Exception) {
+            throw IllegalStateException("POST /discover returned an invalid payload.", e)
+        }
+    }
+
+    private suspend fun sendLinkAction(userId: String, action: String) {
+        val res = transport.requestJson("POST", "/links", body = buildJsonObject {
+            put("user", userId)
+            put("action", action)
+        })
+        parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /links ($action) returned an invalid payload.")
+    }
+
+    suspend fun addFriend(userId: String) = sendLinkAction(userId, "request")
+
+    suspend fun acceptFriend(userId: String) = sendLinkAction(userId, "accept")
+
+    suspend fun declineFriend(userId: String) = sendLinkAction(userId, "remove")
+
+    suspend fun cancelFriend(userId: String) = sendLinkAction(userId, "remove")
+
+    suspend fun listNotifications(
+        newFirst: Boolean? = null,
+        before: String? = null,
+        skip: JsonElement? = null,
+    ): NotificationsHistoryResponse {
+        val body = buildJsonObject {
+            newFirst?.let { put("newFirst", it) }
+            // The cursor is string-or-number on the wire; echo numeric cursors back as numbers.
+            before?.let { value ->
+                val number = value.toLongOrNull()
+                if (number != null) put("before", number) else put("before", value)
+            }
+            skip?.let { put("skip", it) }
+        }
+        val res = transport.requestJson("POST", "/notifications/history", body = body)
+        val element = parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /notifications/history returned an invalid payload.")
+        return try {
+            decodeTolerant(NotificationsHistoryResponse.serializer(), element)
+        } catch (e: Exception) {
+            throw IllegalStateException("POST /notifications/history returned an invalid payload.", e)
+        }
+    }
+
+    suspend fun createEvent(o: CreateEventOptions): String {
+        val title = o.title.trim()
+        val location = o.location.trim()
+        if (title.isEmpty()) throw IllegalArgumentException("createEvent requires a non-empty title.")
+        if (location.isEmpty()) throw IllegalArgumentException("createEvent requires a non-empty location.")
+        val body = buildJsonObject {
+            put("title", title)
+            put("location", location)
+            put("date", toEpochSeconds(o.date))
+            put("visibility", o.visibility ?: "friends")
+            o.latitude?.let { put("latitude", it) }
+            o.longitude?.let { put("longitude", it) }
+            o.photo?.let { put("photo", it) }
+            o.invitees?.let {
+                put("invitees", kotlinx.serialization.json.buildJsonArray { for (invitee in it) add(invitee) })
+            }
+            o.clientID?.let { put("clientID", it) }
+        }
+        val res = transport.requestJson("POST", "/events", body = body)
+        val obj = parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /events (create) returned an invalid payload.")
+        val id = (obj["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?: throw IllegalStateException("POST /events (create) returned an invalid payload.")
+        return id
+    }
+
+    suspend fun rsvpEvent(eventId: String, going: Boolean, revision: Long? = null, invitees: List<String>? = null) {
+        if (eventId.isBlank()) throw IllegalArgumentException("rsvpEvent requires a non-empty eventId.")
+        val body = buildJsonObject {
+            put("event", eventId)
+            put("going", going)
+            revision?.let { put("revision", it) }
+            invitees?.let { ids -> put("invitees", kotlinx.serialization.json.buildJsonArray { for (id in ids) add(id) }) }
+        }
+        val res = transport.requestJson("POST", "/events", body = body)
+        parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /events (rsvp) returned an invalid payload.")
+    }
+
+    suspend fun cancelEvent(eventId: String, revision: Long? = null) {
+        if (eventId.isBlank()) throw IllegalArgumentException("cancelEvent requires a non-empty eventId.")
+        val body = buildJsonObject {
+            put("event", eventId)
+            put("action", "cancel")
+            revision?.let { put("revision", it) }
+        }
+        val res = transport.requestJson("POST", "/events", body = body)
+        parseElement(res.body) as? JsonObject
+            ?: throw IllegalStateException("POST /events (cancel) returned an invalid payload.")
+    }
+
+    fun avatarUrl(userId: String, revision: String?): String {
+        val base = baseUrl.removeSuffix("/")
+        val id = encodeUriComponent(userId)
+        val revisionPart = revision?.takeIf { it.isNotEmpty() }?.let { "?v=${encodeUriComponent(it)}" } ?: ""
+        return "$base/avatar/$id$revisionPart"
+    }
+
+    fun storyImageUrl(storyId: String): String =
+        "${baseUrl.removeSuffix("/")}/stories/${encodeUriComponent(storyId)}"
+
+    fun eventImageUrl(eventId: String, revision: Long?): String =
+        "${baseUrl.removeSuffix("/")}/events/${encodeUriComponent(eventId)}/photo" + (revision?.let { "?v=$it" } ?: "")
+
+    fun messagePhotoUrl(seq: Long): String = "${baseUrl.removeSuffix("/")}/messages/$seq/photo"
+
+    fun storyVideoUrl(storyId: String): String =
+        "${baseUrl.removeSuffix("/")}/stories/${encodeUriComponent(storyId)}/video"
+
+    private fun toEpochSeconds(input: Any): Long {
+        val seconds: Long = when (input) {
+            is Date -> floor(input.time / 1000.0).toLong()
+            is Instant -> input.epochSecond
+            is OffsetDateTime -> input.toEpochSecond()
+            is LocalDateTime -> input.toEpochSecond(ZoneOffset.UTC)
+            is Number -> secondsFromNumber(input.toDouble(), input)
+            is String -> {
+                val trimmed = input.trim()
+                if (NUMERIC_DATE_REGEX.matches(trimmed)) {
+                    secondsFromNumber(trimmed.toDouble(), input)
+                } else {
+                    parseDateString(trimmed, input)
+                }
+            }
+            else -> throw IllegalArgumentException("Invalid event date: $input")
+        }
+        if (seconds <= 0L) throw IllegalArgumentException("Invalid event date: $input")
+        return seconds
+    }
+
+    private fun secondsFromNumber(value: Double, original: Any): Long {
+        if (!value.isFinite()) throw IllegalArgumentException("Invalid event date: $original")
+        return if (value > 1e12) floor(value / 1000.0).toLong() else floor(value).toLong()
+    }
+
+    private fun parseDateString(text: String, original: Any): Long {
+        val candidates = listOf(text, text.replaceFirst(' ', 'T'))
+        for (candidate in candidates) {
+            runCatching { Instant.parse(candidate).epochSecond }.getOrNull()?.let { return it }
+            runCatching { OffsetDateTime.parse(candidate).toEpochSecond() }.getOrNull()?.let { return it }
+            runCatching { LocalDateTime.parse(candidate).toEpochSecond(ZoneOffset.UTC) }.getOrNull()?.let { return it }
+            runCatching { LocalDate.parse(candidate).atStartOfDay().toEpochSecond(ZoneOffset.UTC) }
+                .getOrNull()?.let { return it }
+        }
+        throw IllegalArgumentException("Invalid event date: $original")
+    }
+}
+
+private fun parseElement(body: String?): JsonElement? {
+    if (body.isNullOrEmpty()) return null
+    return runCatching { ApolloJson.parseToJsonElement(body) }.getOrNull()
+}
+
+private fun unwrapUserProfile(
+    element: JsonElement,
+    endpoint: String,
+    allowNull: Boolean,
+): UserProfile? {
+    val errorMessage = "Unexpected response shape from $endpoint: expected UserProfile."
+    if (element !is JsonObject) throw IllegalStateException(errorMessage)
+    if (element.containsKey("profile")) {
+        val profileElement = element["profile"]
+        if (profileElement is JsonNull) {
+            if (allowNull) return null
+            throw IllegalStateException(errorMessage)
+        }
+        if (profileElement !is JsonObject) throw IllegalStateException(errorMessage)
+        val id = profileElement["id"]
+        if (id !is JsonPrimitive || !id.isString) throw IllegalStateException(errorMessage)
+        return try {
+            decodeTolerant(UserProfile.serializer(), profileElement)
+        } catch (e: Exception) {
+            throw IllegalStateException(errorMessage, e)
+        }
+    }
+    val id = element["id"]
+    if (id !is JsonPrimitive || !id.isString) throw IllegalStateException(errorMessage)
+    return try {
+        decodeTolerant(UserProfile.serializer(), element)
+    } catch (e: Exception) {
+        throw IllegalStateException(errorMessage, e)
+    }
+}
+
+private fun parseNullableLong(element: JsonElement?): Long? {
+    val primitive = element as? JsonPrimitive ?: return null
+    if (primitive is JsonNull) return null
+    val raw = primitive.content.trim()
+    return raw.toLongOrNull() ?: raw.toDoubleOrNull()?.takeIf { it.isFinite() }?.toLong()
+}
+
+private fun isJsonNumber(element: JsonElement?): Boolean {
+    if (element !is JsonPrimitive || element is JsonNull || element.isString) return false
+    return element.content.toDoubleOrNull()?.isFinite() == true
+}
+
+private fun isJsonBoolean(element: JsonElement?): Boolean {
+    if (element !is JsonPrimitive || element is JsonNull || element.isString) return false
+    return element.content == "true" || element.content == "false"
+}
+
+private fun requireValidStoryId(storyId: String, functionName: String) {
+    if (storyId.isBlank() || storyId == "." || storyId == "..") {
+        throw IllegalArgumentException("$functionName requires a valid non-empty storyId.")
+    }
+}
+
+private val MEDIA_EXTENSIONS = mapOf(
+    "image/jpeg" to "jpg",
+    "image/jpg" to "jpg",
+    "image/png" to "png",
+    "image/gif" to "gif",
+    "image/webp" to "webp",
+    "image/heic" to "heic",
+    "image/heif" to "heif",
+    "image/avif" to "avif",
+    "video/mp4" to "mp4",
+    "video/quicktime" to "mov",
+    "video/webm" to "webm",
+)
+
+private fun detectMediaType(data: ByteArray): String? {
+    if (data.size >= 3 && data[0] == 0xFF.toByte() && data[1] == 0xD8.toByte() && data[2] == 0xFF.toByte()) {
+        return "image/jpeg"
+    }
+    if (data.size >= 8 && data.copyOfRange(0, 8).contentEquals(
+            byteArrayOf(137.toByte(), 80, 78, 71, 13, 10, 26, 10),
+        )
+    ) {
+        return "image/png"
+    }
+    if (data.size >= 6) {
+        val header = String(data, 0, 6, Charsets.US_ASCII)
+        if (header == "GIF87a" || header == "GIF89a") return "image/gif"
+    }
+    if (data.size >= 12) {
+        val riff = String(data, 0, 4, Charsets.US_ASCII)
+        val webp = String(data, 8, 4, Charsets.US_ASCII)
+        if (riff == "RIFF" && webp == "WEBP") return "image/webp"
+    }
+    if (data.size >= 12 && String(data, 4, 4, Charsets.US_ASCII) == "ftyp") {
+        val brand = String(data, 8, 4, Charsets.US_ASCII)
+        return when (brand) {
+            "qt  " -> "video/quicktime"
+            "heic", "heix", "hevc", "hevx" -> "image/heic"
+            "mif1", "msf1" -> "image/heif"
+            "avif", "avis" -> "image/avif"
+            else -> "video/mp4"
+        }
+    }
+    if (data.size >= 4 && data[0] == 0x1A.toByte() && data[1] == 0x45.toByte() &&
+        data[2] == 0xDF.toByte() && data[3] == 0xA3.toByte()
+    ) {
+        return "video/webm"
+    }
+    return null
+}
+
+internal fun toStoryMedia(data: ByteArray, header: String): StoryMedia {
+    if (data.isEmpty()) throw IllegalStateException("Apollo returned empty story media.")
+    var contentType = header.substringBefore(';').trim().lowercase()
+    if (contentType.isEmpty() || contentType == "application/octet-stream" ||
+        contentType == "binary/octet-stream"
+    ) {
+        contentType = detectMediaType(data) ?: "application/octet-stream"
+    }
+    if (contentType == "image/jpg") contentType = "image/jpeg"
+    if (!contentType.startsWith("image/") && !contentType.startsWith("video/") &&
+        contentType != "application/octet-stream"
+    ) {
+        throw IllegalStateException("Apollo did not return story media (content type: $contentType).")
+    }
+    val extension = MEDIA_EXTENSIONS[contentType] ?: "bin"
+    return StoryMedia(data, contentType, extension)
+}

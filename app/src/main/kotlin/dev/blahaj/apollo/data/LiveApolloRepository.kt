@@ -1,0 +1,587 @@
+package dev.blahaj.apollo.data
+
+import kotlinx.serialization.json.JsonElement
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import dev.blahaj.apollo.client.ApolloApiException
+import dev.blahaj.apollo.client.ApolloClient
+import dev.blahaj.apollo.client.AppState
+import dev.blahaj.apollo.client.ApolloTime
+import dev.blahaj.apollo.client.CreateEventOptions
+import dev.blahaj.apollo.client.CreateStoryOptions
+import dev.blahaj.apollo.client.CreateStoryResponse
+import dev.blahaj.apollo.client.DiscoverResponse
+import dev.blahaj.apollo.client.GetStoryMediaOptions
+import dev.blahaj.apollo.client.MeetupEvent
+import dev.blahaj.apollo.client.Message
+import dev.blahaj.apollo.client.MessageQuote
+import dev.blahaj.apollo.client.MessageReaction
+import dev.blahaj.apollo.client.Note
+import dev.blahaj.apollo.client.NotificationsHistoryResponse
+import dev.blahaj.apollo.client.PollStateResult
+import dev.blahaj.apollo.client.ProfileDetailResponse
+import dev.blahaj.apollo.client.Room
+import dev.blahaj.apollo.client.RoomHistoryResponse
+import dev.blahaj.apollo.client.Story
+import dev.blahaj.apollo.client.StoryMedia
+import dev.blahaj.apollo.client.StoryPollReadResult
+import dev.blahaj.apollo.client.StoryPollResult
+import dev.blahaj.apollo.client.StoryViewer
+import dev.blahaj.apollo.client.UserMention
+import dev.blahaj.apollo.client.UserProfile
+import dev.blahaj.apollo.client.VoteNoteResponse
+import java.io.IOException
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Combines a freshly synced room with what is already loaded. Drops messages at or below [Room.clearedThrough], and drops the old
+ * pages when messages between them and the new window were never fetched. A single shared message (one just sent from here) does not
+ * prove the window connects, so the check is on the window's oldest message.
+ */
+internal fun mergeRoom(existing: Room, incoming: Room): Room {
+    val clearedThrough = maxOf(incoming.clearedThrough ?: 0, existing.clearedThrough ?: 0).takeIf { it > 0 }
+    val old = existing.messages.filter { clearedThrough == null || it.seq > clearedThrough }
+    val new = incoming.messages.filter { clearedThrough == null || it.seq > clearedThrough }
+    val oldest = new.minOfOrNull { it.seq }
+    val oldestKnown = old.minOfOrNull { it.seq }
+    val hasGap = incoming.hasEarlier == true && oldest != null && old.none { it.seq == oldest } && old.any { it.seq < oldest }
+    // Messages newer than the window were sent from here after the server built its reply.
+    val kept = if (hasGap) old.filter { message -> new.all { message.seq > it.seq } } else old
+    return incoming.copy(
+        messages = mergeRoomMessages(kept, new),
+        hasEarlier = when {
+            hasGap -> true
+            oldestKnown != null && (oldest == null || oldestKnown < oldest) -> existing.hasEarlier ?: incoming.hasEarlier
+            else -> incoming.hasEarlier ?: existing.hasEarlier
+        },
+        clearedThrough = clearedThrough,
+    )
+}
+
+/** `/state` never carries poll results, so keep the ones already read or returned by a vote. */
+internal fun mergeStory(existing: Story, incoming: Story): Story {
+    val old = existing.poll ?: return incoming
+    val new = incoming.poll ?: return incoming
+    return incoming.copy(
+        poll = new.copy(closed = new.closed ?: old.closed, choice = new.choice ?: old.choice, counts = new.counts ?: old.counts),
+    )
+}
+
+internal fun mergeRoomMessages(existing: List<Message>, incoming: List<Message>): List<Message> {
+    val bySeq = LinkedHashMap<Long, Message>()
+    for (message in existing) bySeq[message.seq] = message
+    for (message in incoming) bySeq[message.seq] = message
+    return bySeq.values.sortedBy { it.seq }
+}
+
+class LiveApolloRepository(
+    private val client: ApolloClient,
+    scope: CoroutineScope,
+    private val foreground: StateFlow<Boolean> = MutableStateFlow(true),
+    private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val onUnauthorized: suspend () -> Unit = {},
+    autoStart: Boolean = true,
+) : ApolloRepository {
+    override val isDemo: Boolean = false
+    private val _me = MutableStateFlow<UserProfile?>(null)
+    override val me: StateFlow<UserProfile?> = _me
+    private val _state = MutableStateFlow<AppState?>(null)
+    override val state: StateFlow<AppState?> = _state
+    private val _sync = MutableStateFlow<SyncStatus>(if (foreground.value) SyncStatus.Loading else SyncStatus.Idle)
+    override val sync: StateFlow<SyncStatus> = _sync
+    private val _pending = MutableStateFlow<Map<String, List<PendingMessage>>>(emptyMap())
+    override val pendingMessages: StateFlow<Map<String, List<PendingMessage>>> = _pending
+
+    private val activeRoom = MutableStateFlow<String?>(null)
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private val pollMutex = Mutex()
+    /** Client ids the server accepted, still waiting to be seen in a synced room. */
+    private val delivered = ConcurrentHashMap.newKeySet<String>()
+
+    // Everything this session starts lives here, so close() also stops sends and refreshes that are still running.
+    private val job = SupervisorJob()
+    private val scope = CoroutineScope(scope.coroutineContext + job).also {
+        scope.coroutineContext[Job]?.invokeOnCompletion { job.cancel() }
+    }
+    private var loopJob: Job? = null
+    private var foregroundJob: Job? = null
+
+    init {
+        if (autoStart) startPolling()
+    }
+
+    fun startPolling() {
+        if (loopJob != null) return
+        foregroundJob = scope.launch {
+            var first = true
+            foreground.collect { value ->
+                if (first) {
+                    first = false
+                } else {
+                    wake.trySend(Unit)
+                }
+            }
+        }
+        loopJob = scope.launch { pollLoop() }
+    }
+
+    override fun close() {
+        job.cancel()
+        client.token = null
+        loopJob = null
+        foregroundJob = null
+    }
+
+    override fun setActiveRoom(roomId: String?) {
+        activeRoom.value = roomId
+        wake.trySend(Unit)
+    }
+
+    override suspend fun refresh() {
+        pollOnce(activeRoom.value)
+    }
+
+    private suspend fun pollLoop() {
+        var failures = 0
+        while (currentCoroutineContext().isActive) {
+            if (!foreground.value) {
+                wake.receive()
+                continue
+            }
+            val ok = pollOnce(activeRoom.value)
+            failures = if (ok) 0 else failures + 1
+            val base = if (activeRoom.value != null) ROOM_POLL_MS else IDLE_POLL_MS
+            val delayMs = if (failures == 0) {
+                base
+            } else {
+                minOf(MAX_BACKOFF_MS, base * (1L shl minOf(failures, 4)))
+            }
+            withTimeoutOrNull(delayMs) { wake.receive() }
+        }
+    }
+
+    private suspend fun pollOnce(roomId: String?): Boolean = pollMutex.withLock {
+        if (_state.value == null && foreground.value) _sync.value = SyncStatus.Loading
+        try {
+            if (_me.value == null) _me.value = client.getMe()
+            val result = client.pollState(roomId = roomId, ignoreCachedEtag = false)
+            if (result is PollStateResult.Updated) mergeState(result.state)
+            _sync.value = SyncStatus.Idle
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            handleFailure(e)
+            false
+        }
+    }
+
+    private suspend fun forceRefresh() {
+        pollMutex.withLock {
+            try {
+                val result = client.pollState(roomId = activeRoom.value, ignoreCachedEtag = true)
+                if (result is PollStateResult.Updated) mergeState(result.state)
+                _sync.value = SyncStatus.Idle
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                handleFailure(e)
+            }
+        }
+    }
+
+    private suspend fun handleFailure(error: Throwable) {
+        if (!job.isActive) return
+        if (error is ApolloApiException && error.status == 401) {
+            _sync.value = SyncStatus.Error("Session expired")
+            try {
+                onUnauthorized()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // The callback is best effort; the session error is already reported.
+            }
+            return
+        }
+        _sync.value = when (error) {
+            is ApolloApiException -> SyncStatus.Error(error.apiMessage?.takeIf { it.isNotBlank() } ?: "Request failed (${error.status})")
+            is IOException -> SyncStatus.Offline(error.message?.takeIf { it.isNotBlank() } ?: "You're offline")
+            else -> SyncStatus.Error(error.userMessage())
+        }
+    }
+
+    private fun mergeState(incoming: AppState) {
+        // Inside update: a reaction, send or history page that lands meanwhile must not be overwritten.
+        _state.update { previous ->
+            val oldRooms = previous?.rooms.orEmpty().associateBy { it.id }
+            val oldStories = previous?.stories.orEmpty().associateBy { it.id }
+            incoming.copy(
+                rooms = incoming.rooms.map { room -> oldRooms[room.id]?.let { mergeRoom(it, room) } ?: room },
+                stories = incoming.stories.map { story -> oldStories[story.id]?.let { mergeStory(it, story) } ?: story },
+            )
+        }
+        dropDeliveredPending(incoming)
+    }
+
+    /** A send whose reply was lost still arrived if the server lists its client id; it must not also show as "Not sent". */
+    private fun dropDeliveredPending(synced: AppState) {
+        val accepted = delivered.toSet()
+        if (_pending.value.isEmpty()) return
+        val listed = synced.rooms.flatMapTo(HashSet()) { room -> room.messages.mapNotNull { it.clientID?.lowercase() } }
+        _pending.update { map ->
+            map.mapValues { (_, list) -> list.filterNot { it.clientId in accepted || it.clientId.lowercase() in listed } }
+                .filterValues { it.isNotEmpty() }
+        }
+        delivered.removeAll(accepted)
+    }
+
+    private fun updateMessage(seq: Long, transform: (Message) -> Message) {
+        _state.update { current ->
+            current?.copy(rooms = current.rooms.map { room ->
+                if (room.messages.none { it.seq == seq }) room
+                else room.copy(messages = room.messages.map { if (it.seq == seq) transform(it) else it })
+            })
+        }
+    }
+
+    private suspend fun <T> apiCall(block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        // A refused action is the screen's to report; only an ended session concerns the whole app.
+        if (e is ApolloApiException && e.status == 401) handleFailure(e)
+        Result.failure(e)
+    }
+
+    private suspend fun <T> mutate(block: suspend () -> T): Result<T> {
+        val result = apiCall(block)
+        if (result.isSuccess) {
+            refreshSoon()
+        }
+        return result
+    }
+
+    /** Waits briefly so screens can drop their optimistic value without a flash; a slow sync carries on by itself. */
+    private suspend fun refreshSoon() {
+        wake.trySend(Unit)
+        val refresh = scope.launch { forceRefresh() }
+        withContext(Dispatchers.Default) { withTimeoutOrNull(REFRESH_WAIT_MS) { refresh.join() } }
+    }
+
+    override fun avatarModel(userId: String, revision: String?): Any? = client.avatarUrl(userId, revision)
+
+    override fun storyModel(story: Story): Any? {
+        val image = story.image?.trim()
+        if (!image.isNullOrEmpty()) {
+            if (image.startsWith("https://")) return image
+            decodeBase64(image)?.let { return it }
+            return client.storyImageUrl(story.mediaId ?: story.id)
+        }
+        if (story.video) {
+            // GET /stories/{id} returns the video poster; the video itself is storyVideoUrl.
+            return client.storyImageUrl(story.mediaId ?: story.id)
+        }
+        return null
+    }
+
+    override fun messagePhotoUrl(seq: Long): String = client.messagePhotoUrl(seq)
+
+    override fun storyVideoUrl(storyId: String): String = client.storyVideoUrl(storyId)
+
+    override fun eventModel(event: MeetupEvent): Any? {
+        val image = event.image ?: return null
+        if (image.startsWith("https://")) return image
+        return decodeBase64(image) ?: client.eventImageUrl(event.id, event.coverRevision)
+    }
+
+    private fun decodeBase64(value: String): Bitmap? {
+        val data = value.substringAfter("base64,", value)
+        val bytes = try {
+            Base64.getDecoder().decode(data)
+        } catch (_: Exception) {
+            return null
+        }
+        return try {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    override suspend fun getRoomHistory(roomId: String, before: Long?): Result<RoomHistoryResponse> = apiCall {
+        val response = client.getRoomHistory(roomId, before)
+        _state.update { current ->
+            current?.copy(rooms = current.rooms.map { room ->
+                if (room.id != roomId) return@map room
+                val clearedThrough = maxOf(response.clearedThrough ?: 0, room.clearedThrough ?: 0).takeIf { it > 0 }
+                room.copy(
+                    messages = mergeRoomMessages(room.messages, response.messages)
+                        .filter { clearedThrough == null || it.seq > clearedThrough },
+                    hasEarlier = response.hasEarlier,
+                    clearedThrough = clearedThrough,
+                )
+            })
+        }
+        response
+    }
+
+    override suspend fun sendMessage(
+        roomId: String,
+        text: String?,
+        photoJpeg: ByteArray?,
+        snap: Boolean?,
+        gifId: String?,
+        reply: MessageQuote?,
+        mentions: List<UserMention>?,
+        clientId: String,
+    ): Result<Long?> {
+        val pending = PendingMessage(
+            clientId = clientId,
+            roomId = roomId,
+            text = text,
+            photoJpeg = photoJpeg,
+            snap = snap,
+            gifId = gifId,
+            reply = reply,
+            mentions = mentions,
+            createdAt = clock(),
+            state = PendingStatus.Sending,
+        )
+        addPending(pending)
+        return deliverPending(pending)
+    }
+
+    // Runs in the repository scope: leaving the chat screen must not cancel a send halfway.
+    private suspend fun deliverPending(pending: PendingMessage): Result<Long?> = try {
+        scope.async { deliver(pending) }.await()
+    } catch (e: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        Result.failure(IllegalStateException("You signed out before this was sent."))
+    }
+
+    private suspend fun deliver(pending: PendingMessage): Result<Long?> {
+        val result = apiCall {
+            client.sendMessage(
+                roomId = pending.roomId,
+                text = pending.text,
+                photoJpeg = pending.photoJpeg,
+                snap = pending.snap,
+                gifId = pending.gifId,
+                reply = pending.reply,
+                mentions = pending.mentions,
+                clientId = pending.clientId,
+            )
+        }
+        return result.fold(
+            onSuccess = { seq ->
+                if (seq != null && insertSentMessage(pending, seq)) {
+                    removePending(pending.roomId, pending.clientId)
+                } else {
+                    delivered.add(pending.clientId) // Keep the bubble until a sync shows the real message.
+                }
+                refreshSoon()
+                Result.success(seq)
+            },
+            onFailure = { error ->
+                updatePending(pending.roomId, pending.clientId) {
+                    it.copy(state = PendingStatus.Failed(error.userMessage()))
+                }
+                Result.failure(error)
+            },
+        )
+    }
+
+    override suspend fun retryPending(roomId: String, clientId: String): Result<Long?> {
+        val pending = _pending.value[roomId]?.firstOrNull { it.clientId == clientId }
+            ?: return Result.failure(NoSuchElementException("Message not found."))
+        if (pending.state == PendingStatus.Sending) {
+            return Result.failure(IllegalStateException("Message is already sending."))
+        }
+        val retrying = pending.copy(state = PendingStatus.Sending)
+        updatePending(roomId, clientId) { retrying }
+        return deliverPending(retrying)
+    }
+
+    override fun discardPending(roomId: String, clientId: String) {
+        removePending(roomId, clientId)
+    }
+
+    private fun insertSentMessage(pending: PendingMessage, seq: Long): Boolean {
+        val sender = _me.value?.id ?: return false
+        if (_state.value?.rooms.orEmpty().none { it.id == pending.roomId }) return false
+        val message = Message(
+            clientID = pending.clientId,
+            seq = seq,
+            sender = sender,
+            text = pending.text,
+            sent = true,
+            created = ApolloTime(clock()),
+            image = pending.photoJpeg?.let { Base64.getEncoder().encodeToString(it) },
+            mentions = pending.mentions ?: emptyList(),
+            gifID = pending.gifId,
+            snap = pending.snap,
+            reply = pending.reply,
+        )
+        _state.update { current ->
+            current?.copy(rooms = current.rooms.map { room ->
+                if (room.id != pending.roomId) room
+                else room.copy(messages = mergeRoomMessages(room.messages, listOf(message)))
+            })
+        }
+        return true
+    }
+
+    private fun addPending(pending: PendingMessage) {
+        _pending.update { map ->
+            val list = map[pending.roomId].orEmpty().filterNot { it.clientId == pending.clientId } + pending
+            map + (pending.roomId to list)
+        }
+    }
+
+    private fun removePending(roomId: String, clientId: String) {
+        _pending.update { map ->
+            val list = map[roomId].orEmpty().filterNot { it.clientId == clientId }
+            if (list.isEmpty()) map - roomId else map + (roomId to list)
+        }
+    }
+
+    private fun updatePending(roomId: String, clientId: String, transform: (PendingMessage) -> PendingMessage) {
+        _pending.update { map ->
+            val list = map[roomId].orEmpty().map { if (it.clientId == clientId) transform(it) else it }
+            if (list.isEmpty()) map - roomId else map + (roomId to list)
+        }
+    }
+
+    override suspend fun reactMessage(seq: Long, reaction: String): Result<List<MessageReaction>> =
+        mutate { client.reactMessage(seq, reaction).also { reactions -> updateMessage(seq) { it.copy(reactions = reactions) } } }
+
+    override suspend fun unsendMessage(seq: Long): Result<Unit> = mutate {
+        client.unsendMessage(seq)
+        updateMessage(seq) { it.copy(unsent = true, text = null, image = null, reactions = emptyList()) }
+    }
+
+    override suspend fun setProfile(
+        name: String?,
+        username: String?,
+        birthday: String?,
+        avatarJpeg: ByteArray?,
+    ): Result<UserProfile> = mutate {
+        val updated = client.setProfile(name, username, birthday, avatarJpeg)
+        _me.value = updated
+        updated
+    }
+
+    override suspend fun setBio(bio: String): Result<List<UserMention>> = mutate { client.setBio(bio) }
+
+    override suspend fun createRoom(members: List<String>): Result<String> = mutate { client.createRoom(members) }
+
+    override suspend fun setNote(text: String): Result<Note> = mutate { client.setNote(text) }
+
+    override suspend fun deleteNote(noteId: String): Result<Unit> = mutate { client.deleteNote(noteId) }
+
+    override suspend fun voteNote(noteId: String, vote: Int): Result<VoteNoteResponse> =
+        mutate { client.voteNote(noteId, vote) }
+
+    override suspend fun createStory(options: CreateStoryOptions): Result<CreateStoryResponse> =
+        mutate { client.createStory(options) }
+
+    override suspend fun deleteStory(storyId: String): Result<Unit> = mutate { client.deleteStory(storyId) }
+
+    override suspend fun setStoryAudience(storyId: String, public: Boolean): Result<Unit> =
+        mutate { client.setStoryAudience(storyId, public) }
+
+    override suspend fun setStoryPinned(storyId: String, pinned: Boolean): Result<Unit> =
+        mutate { client.setStoryPinned(storyId, pinned) }
+
+    override suspend fun getPollResults(storyId: String): Result<StoryPollReadResult> = apiCall {
+        val result = client.getPollResults(storyId)
+        _state.update { current ->
+            current?.copy(stories = current.stories.map { story ->
+                if (story.id != storyId) return@map story
+                val poll = story.poll ?: return@map story
+                story.copy(poll = poll.copy(closed = result.closed, choice = result.choice ?: poll.choice, counts = result.counts ?: poll.counts))
+            })
+        }
+        result
+    }
+
+    override suspend fun votePoll(storyId: String, choice: Int): Result<StoryPollResult> = mutate {
+        val result = client.votePoll(storyId, choice)
+        _state.update { current ->
+            current?.copy(stories = current.stories.map { story ->
+                if (story.id != storyId) story
+                else story.copy(poll = story.poll?.copy(closed = result.closed, choice = result.choice ?: choice, counts = result.counts))
+            })
+        }
+        result
+    }
+
+    override suspend fun getStoryViewers(storyId: String): Result<List<StoryViewer>> =
+        apiCall { client.getStoryViewers(storyId) }
+
+    override suspend fun getStoryMedia(storyId: String, thumbnailOnly: Boolean): Result<StoryMedia> = apiCall {
+        client.getStoryMedia(storyId, GetStoryMediaOptions(thumbnailOnly = thumbnailOnly))
+    }
+
+    override suspend fun getProfile(userId: String): Result<ProfileDetailResponse> =
+        apiCall { client.getProfile(userId) }
+
+    override suspend fun findUser(username: String): Result<UserProfile> = apiCall { client.findUser(username) }
+
+    override suspend fun discoverUsers(query: String?, cursor: String?): Result<DiscoverResponse> =
+        apiCall { client.discoverUsers(query, cursor) }
+
+    override suspend fun addFriend(userId: String): Result<Unit> = mutate { client.addFriend(userId) }
+
+    override suspend fun acceptFriend(userId: String): Result<Unit> = mutate { client.acceptFriend(userId) }
+
+    override suspend fun declineFriend(userId: String): Result<Unit> = mutate { client.declineFriend(userId) }
+
+    override suspend fun cancelFriend(userId: String): Result<Unit> = mutate { client.cancelFriend(userId) }
+
+    override suspend fun listNotifications(
+        newFirst: Boolean?,
+        before: String?,
+        skip: JsonElement?,
+    ): Result<NotificationsHistoryResponse> = apiCall { client.listNotifications(newFirst, before, skip) }
+
+    override suspend fun createEvent(o: CreateEventOptions): Result<String> = mutate { client.createEvent(o) }
+
+    override suspend fun rsvpEvent(
+        eventId: String,
+        going: Boolean,
+        revision: Long?,
+        invitees: List<String>?,
+    ): Result<Unit> = mutate { client.rsvpEvent(eventId, going, revision, invitees) }
+
+    override suspend fun cancelEvent(eventId: String, revision: Long?): Result<Unit> =
+        mutate { client.cancelEvent(eventId, revision) }
+
+    companion object {
+        const val ROOM_POLL_MS = 3_000L
+        const val IDLE_POLL_MS = 10_000L
+        const val MAX_BACKOFF_MS = 60_000L
+        private const val REFRESH_WAIT_MS = 2_500L
+    }
+}

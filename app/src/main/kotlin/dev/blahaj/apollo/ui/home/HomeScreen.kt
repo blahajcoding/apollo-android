@@ -1,0 +1,760 @@
+package dev.blahaj.apollo.ui.home
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorPosition
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SelectableDropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.blahaj.apollo.R
+import dev.blahaj.apollo.client.Note
+import dev.blahaj.apollo.client.Room
+import dev.blahaj.apollo.client.Story
+import dev.blahaj.apollo.client.UserProfile
+import dev.blahaj.apollo.data.ApolloRepository
+import dev.blahaj.apollo.data.StoryFilter
+import dev.blahaj.apollo.data.StorySort
+import dev.blahaj.apollo.data.SyncStatus
+import dev.blahaj.apollo.data.userMessage
+import dev.blahaj.apollo.ui.LocalNavigator
+import dev.blahaj.apollo.ui.LocalRepo
+import dev.blahaj.apollo.ui.LocalSnackbar
+import dev.blahaj.apollo.ui.LocalUnsupported
+import dev.blahaj.apollo.ui.components.Avatar
+import dev.blahaj.apollo.ui.components.DemoChip
+import dev.blahaj.apollo.ui.components.EmptyState
+import dev.blahaj.apollo.ui.components.GroupAvatar
+import dev.blahaj.apollo.ui.components.OfflineBanner
+import dev.blahaj.apollo.ui.components.SegItem
+import dev.blahaj.apollo.ui.components.UnreadDot
+import dev.blahaj.apollo.ui.components.SkeletonRows
+import dev.blahaj.apollo.ui.components.StoryRingTile
+import dev.blahaj.apollo.ui.components.UnsupportedIcon
+import dev.blahaj.apollo.ui.nav.Route
+import dev.blahaj.apollo.ui.nav.apolloSharedBounds
+import dev.blahaj.apollo.ui.notes.NoteComposerController
+import dev.blahaj.apollo.ui.notes.NoteNewSheet
+import dev.blahaj.apollo.ui.notes.NoteViewSheet
+import dev.blahaj.apollo.ui.theme.Space
+import dev.blahaj.apollo.ui.theme.WordmarkStyle
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+fun HomeScreen(listState: LazyListState = rememberLazyListState()) {
+    val repo = LocalRepo.current
+    val navigator = LocalNavigator.current
+    val snackbar = LocalSnackbar.current
+    val unsupported = LocalUnsupported.current
+    val scope = rememberCoroutineScope()
+    val me by repo.me.collectAsStateWithLifecycle()
+    val state by repo.state.collectAsStateWithLifecycle()
+    val sync by repo.sync.collectAsStateWithLifecycle()
+    val now = rememberNow()
+    val noteComposer = remember(repo) { NoteComposerController.shared.also { it.bind(repo) } }
+    val noteComposerState by noteComposer.state.collectAsStateWithLifecycle()
+
+    var filter by rememberSaveable { mutableStateOf(StoryFilter.All) }
+    var sort by rememberSaveable { mutableStateOf(StorySort.Recent) }
+    var filterMenuOpen by rememberSaveable { mutableStateOf(false) }
+    var noteToView by rememberSaveable { mutableStateOf<String?>(null) }
+    var refreshing by remember { mutableStateOf(false) }
+    var closeJob by remember { mutableStateOf<Job?>(null) }
+    val refresh: () -> Unit = {
+        if (!refreshing) {
+            refreshing = true
+            scope.launch {
+                try {
+                    repo.refresh()
+                } finally {
+                    refreshing = false
+                }
+            }
+        }
+    }
+
+    fun closeMenuSoon() {
+        closeJob?.cancel()
+        closeJob = scope.launch {
+            delay(250)
+            filterMenuOpen = false
+        }
+    }
+
+    val ownNote = state?.notes?.firstOrNull { it.owner == me?.id }
+    val loading = state == null && sync is SyncStatus.Loading
+    val loadError = if (state == null) {
+        when (val s = sync) {
+            is SyncStatus.Error -> s.message
+            is SyncStatus.Offline -> "Check your connection and try again."
+            else -> null
+        }
+    } else {
+        null
+    }
+
+    HomeContent(
+        me = me,
+        friends = state?.friends.orEmpty(),
+        rooms = state?.rooms.orEmpty(),
+        stories = state?.stories.orEmpty(),
+        notes = state?.notes.orEmpty(),
+        unseenNotifications = state?.unseenNotifications ?: 0,
+        sync = sync,
+        now = now,
+        loading = loading,
+        loadError = loadError,
+        refreshing = refreshing,
+        filter = filter,
+        sort = sort,
+        filterMenuOpen = filterMenuOpen,
+        isDemo = repo.isDemo,
+        listState = listState,
+        onFilterChange = {
+            filter = it
+            closeMenuSoon()
+        },
+        onSortChange = {
+            sort = it
+            closeMenuSoon()
+        },
+        onFilterMenuOpenChange = { open ->
+            closeJob?.cancel()
+            filterMenuOpen = open
+        },
+        onStoryClick = { tile ->
+            val storyId = tile.openStoryId ?: tile.story?.id
+            when {
+                storyId != null -> navigator.go(
+                    Route.StoryViewer(
+                        authorId = if (tile.isMe) me?.id ?: tile.owner.id else tile.owner.id,
+                        storyId = storyId,
+                        source = "home",
+                    ),
+                )
+                tile.isMe -> navigator.go(Route.Camera)
+                tile.note != null -> noteToView = tile.note.id
+            }
+        },
+        onNoteClick = { note -> noteToView = note.id },
+        onOwnNoteClick = {
+            if (ownNote != null) noteToView = ownNote.id else noteComposer.open()
+        },
+        onAddStory = { navigator.go(Route.Camera) },
+        onChatClick = { room -> navigator.go(Route.Chat(room.id)) },
+        onFriendClick = { profile ->
+            scope.launch {
+                repo.createRoom(listOf(profile.id)).fold(
+                    onSuccess = { roomId -> navigator.go(Route.Chat(roomId)) },
+                    onFailure = { snackbar.show(it.userMessage()) },
+                )
+            }
+        },
+        onViewProfile = { profile -> navigator.go(Route.Profile(profile.id)) },
+        onMuteRoom = { unsupported.show("Mute chats", "Muting chats isn't available on Android yet.") },
+        onSettings = { navigator.go(Route.Settings) },
+        onNotifications = { navigator.go(Route.Notifications) },
+        onLeaveNote = {
+            filterMenuOpen = false
+            noteComposer.open()
+        },
+        onFindFriends = { navigator.go(Route.FindFriends) },
+        onRetry = refresh,
+    )
+
+    noteToView?.let { id ->
+        NoteViewSheet(
+            noteId = id,
+            onDismiss = { noteToView = null },
+            onOpenChat = { roomId ->
+                noteToView = null
+                navigator.go(Route.Chat(roomId))
+            },
+        )
+    }
+    if (noteComposerState.open) {
+        NoteNewSheet(
+            existingNote = ownNote,
+            state = noteComposerState,
+            onTextChange = noteComposer::onTextChange,
+            onShare = { existing -> noteComposer.submit(repo, existing, snackbar) },
+            onDismiss = { noteComposer.dismiss() },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun HomeContent(
+    me: UserProfile?,
+    friends: List<UserProfile>,
+    rooms: List<Room>,
+    stories: List<Story>,
+    notes: List<Note>,
+    sync: SyncStatus,
+    now: Long,
+    loading: Boolean = false,
+    loadError: String? = null,
+    refreshing: Boolean = false,
+    unseenNotifications: Int = 0,
+    filter: StoryFilter = StoryFilter.All,
+    sort: StorySort = StorySort.Recent,
+    filterMenuOpen: Boolean = false,
+    isDemo: Boolean = false,
+    listState: LazyListState = rememberLazyListState(),
+    onFilterChange: (StoryFilter) -> Unit = {},
+    onSortChange: (StorySort) -> Unit = {},
+    onFilterMenuOpenChange: (Boolean) -> Unit = {},
+    onStoryClick: (HomeTile) -> Unit = {},
+    onNoteClick: (Note) -> Unit = {},
+    onOwnNoteClick: () -> Unit = {},
+    onAddStory: () -> Unit = {},
+    onChatClick: (Room) -> Unit = {},
+    onFriendClick: (UserProfile) -> Unit = {},
+    onViewProfile: (UserProfile) -> Unit = {},
+    onMuteRoom: (Room) -> Unit = {},
+    onSettings: () -> Unit = {},
+    onNotifications: () -> Unit = {},
+    onLeaveNote: () -> Unit = {},
+    onFindFriends: () -> Unit = {},
+    onRetry: () -> Unit = {},
+) {
+    val scheme = MaterialTheme.colorScheme
+    val rows = remember(rooms, friends, me, now) { homeChatRows(rooms, friends, me, now) }
+    val ownTile = remember(me, stories, notes) { ownHomeTile(me, stories, notes) }
+    val otherTiles = remember(stories, notes, friends, me, filter, sort) {
+        homeOtherTiles(stories, notes, friends, me?.id, filter, sort)
+    }
+    val scrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+        }
+    }
+    val barColor by animateColorAsState(
+        targetValue = if (scrolled) scheme.surfaceContainer else scheme.surface,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "homeBarColor",
+    )
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val layoutDirection = LocalLayoutDirection.current
+    val pullState = rememberPullToRefreshState()
+    val hasAnyStory = ownTile != null || otherTiles.isNotEmpty()
+    val hasStoryContent = stories.isNotEmpty() || notes.isNotEmpty()
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = scheme.surface,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "apollo",
+                            style = WordmarkStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.apolloSharedBounds("wordmark"),
+                        )
+                        if (isDemo) {
+                            DemoChip(modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onSettings, shapes = IconButtonDefaults.shapes()) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_settings),
+                            contentDescription = "Settings",
+                        )
+                    }
+                    IconButton(onClick = onNotifications, shapes = IconButtonDefaults.shapes()) {
+                        BadgedBox(
+                            badge = {
+                                if (unseenNotifications > 0) {
+                                    Badge {
+                                        Text(
+                                            text = if (unseenNotifications > 99) "99+" else unseenNotifications.toString(),
+                                        )
+                                    }
+                                }
+                            },
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_notifications),
+                                contentDescription = if (unseenNotifications > 0) {
+                                    "Notifications, $unseenNotifications unread"
+                                } else {
+                                    "Notifications"
+                                },
+                            )
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = barColor,
+                    scrolledContainerColor = scheme.surfaceContainer,
+                ),
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = padding.calculateStartPadding(layoutDirection),
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateEndPadding(layoutDirection),
+                ),
+        ) {
+            OfflineBanner(sync = sync, onRetry = onRetry)
+            when {
+                loading && stateEmpty(rooms, stories, notes) -> {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        SkeletonRows(count = 6)
+                    }
+                }
+                loadError != null && stateEmpty(rooms, stories, notes) -> {
+                    EmptyState(
+                        icon = R.drawable.ic_cloud_off,
+                        shape = MaterialShapes.SoftBurst,
+                        title = "Couldn't load chats",
+                        body = loadError,
+                        button = "Try again",
+                        onButton = onRetry,
+                        isError = true,
+                    )
+                }
+                else -> {
+                    PullToRefreshBox(
+                        isRefreshing = refreshing,
+                        onRefresh = onRetry,
+                        state = pullState,
+                        indicator = {
+                            PullToRefreshDefaults.LoadingIndicator(
+                                state = pullState,
+                                isRefreshing = refreshing,
+                                modifier = Modifier.align(Alignment.TopCenter),
+                            )
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        contentPadding = PaddingValues(
+                            bottom = Space.toolbarClearance + navBottom,
+                        ),
+                    ) {
+                        if (hasStoryContent) {
+                            item(key = "stories-header") {
+                                StoriesHeader(
+                                    filter = filter,
+                                    sort = sort,
+                                    menuOpen = filterMenuOpen,
+                                    onMenuOpenChange = onFilterMenuOpenChange,
+                                    onFilterSelect = onFilterChange,
+                                    onSortSelect = onSortChange,
+                                    onLeaveNote = onLeaveNote,
+                                )
+                            }
+                            item(key = "stories-row") {
+                                if (!hasAnyStory && filter != StoryFilter.All) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, end = 8.dp, bottom = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "No public stories right now.",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = scheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        TextButton(onClick = { onFilterChange(StoryFilter.All) }, shapes = ButtonDefaults.shapes()) {
+                                            Text("Show all")
+                                        }
+                                    }
+                                } else {
+                                    val tiles = listOfNotNull(ownTile) + otherTiles
+                                    if (tiles.isNotEmpty()) {
+                                        LazyRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            items(tiles, key = { it.key }) { tile ->
+                                                StoryRingTile(
+                                                    label = tile.label,
+                                                    imageUserId = tile.owner.id,
+                                                    state = tile.state,
+                                                    note = tile.noteText,
+                                                    isMe = tile.isMe,
+                                                    onClick = { onStoryClick(tile) },
+                                                    onNoteClick = if (tile.isMe) {
+                                                        onOwnNoteClick
+                                                    } else {
+                                                        tile.note?.let { note -> { onNoteClick(note) } }
+                                                    },
+                                                    onAdd = onAddStory,
+                                                    modifier = if (tile.story != null) {
+                                                        Modifier.apolloSharedBounds("story-${tile.owner.id}")
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                    revision = tile.owner.revision,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(16.dp))
+                                }
+                            }
+                        }
+                        if (rows.isEmpty()) {
+                            item(key = "home-empty") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(460.dp),
+                                ) {
+                                    EmptyState(
+                                        icon = R.drawable.ic_chat_bubble,
+                                        shape = MaterialShapes.Cookie9Sided,
+                                        title = "No chats yet",
+                                        body = "Add a friend to start talking.",
+                                        button = "Find friends",
+                                        onButton = onFindFriends,
+                                    )
+                                }
+                            }
+                        } else {
+                            itemsIndexed(rows, key = { _, row -> row.key }) { index, row ->
+                                HomeChatRow(
+                                    row = row,
+                                    index = index,
+                                    count = rows.size,
+                                    now = now,
+                                    onChatClick = onChatClick,
+                                    onFriendClick = onFriendClick,
+                                    onViewProfile = onViewProfile,
+                                    onMuteRoom = onMuteRoom,
+                                    modifier = Modifier
+                                        .animateItem()
+                                        .padding(horizontal = 16.dp),
+                                )
+                            }
+                        }
+                    }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun stateEmpty(rooms: List<Room>, stories: List<Story>, notes: List<Note>): Boolean =
+    rooms.isEmpty() && stories.isEmpty() && notes.isEmpty()
+
+@Composable
+private fun StoriesHeader(
+    filter: StoryFilter,
+    sort: StorySort,
+    menuOpen: Boolean,
+    onMenuOpenChange: (Boolean) -> Unit,
+    onFilterSelect: (StoryFilter) -> Unit,
+    onSortSelect: (StorySort) -> Unit,
+    onLeaveNote: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 8.dp, top = 24.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Stories",
+            style = MaterialTheme.typography.titleLargeEmphasized,
+            modifier = Modifier
+                .weight(1f)
+                .semantics { heading() },
+        )
+        Box {
+            IconButton(onClick = { onMenuOpenChange(!menuOpen) }, shapes = IconButtonDefaults.shapes()) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_filter_list),
+                    contentDescription = "Filter stories",
+                )
+            }
+            if (filter != StoryFilter.All || sort != StorySort.Recent) {
+                Badge(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = (-10).dp, y = 10.dp),
+                    containerColor = scheme.primary,
+                )
+            }
+            DropdownMenuPopup(
+                expanded = menuOpen,
+                onDismissRequest = { onMenuOpenChange(false) },
+                popupPositionProvider = MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below),
+            ) {
+                HomeFilterMenuPanel(
+                    filter = filter,
+                    sort = sort,
+                    onFilterSelect = onFilterSelect,
+                    onSortSelect = onSortSelect,
+                    onLeaveNote = onLeaveNote,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun HomeFilterMenuPanel(
+    filter: StoryFilter,
+    sort: StorySort,
+    onFilterSelect: (StoryFilter) -> Unit,
+    onSortSelect: (StorySort) -> Unit,
+    onLeaveNote: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    @Composable
+    fun option(
+        index: Int,
+        count: Int,
+        label: String,
+        icon: Int,
+        selected: Boolean,
+        onClick: () -> Unit,
+    ) {
+        SelectableDropdownMenuItem(
+            selected = selected,
+            onClick = onClick,
+            text = { Text(label) },
+            shapes = MenuDefaults.itemShape(index, count),
+            leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
+            selectedLeadingIcon = { Icon(painterResource(R.drawable.ic_check), contentDescription = null) },
+        )
+    }
+    Column(modifier = modifier.widthIn(min = 220.dp, max = 280.dp)) {
+        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 3)) {
+            option(0, 3, "All stories", R.drawable.ic_web_stories, filter == StoryFilter.All) {
+                onFilterSelect(StoryFilter.All)
+            }
+            option(1, 3, "Friends only", R.drawable.ic_lock, filter == StoryFilter.FriendsOnly) {
+                onFilterSelect(StoryFilter.FriendsOnly)
+            }
+            option(2, 3, "Public stories", R.drawable.ic_public, filter == StoryFilter.Public) {
+                onFilterSelect(StoryFilter.Public)
+            }
+        }
+        Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+        DropdownMenuGroup(shapes = MenuDefaults.groupShape(1, 3)) {
+            option(0, 2, "Popular", R.drawable.ic_local_fire_department, sort == StorySort.Popular) {
+                onSortSelect(StorySort.Popular)
+            }
+            option(1, 2, "Recent", R.drawable.ic_schedule, sort == StorySort.Recent) {
+                onSortSelect(StorySort.Recent)
+            }
+        }
+        Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+        DropdownMenuGroup(shapes = MenuDefaults.groupShape(2, 3)) {
+            DropdownMenuItem(
+                onClick = onLeaveNote,
+                text = { Text("Leave a note") },
+                shape = MenuDefaults.itemShape(0, 1).shape,
+                leadingIcon = {
+                    Icon(painterResource(R.drawable.ic_chat_add_on), contentDescription = null)
+                },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeChatRow(
+    row: HomeRow,
+    index: Int,
+    count: Int,
+    now: Long,
+    onChatClick: (Room) -> Unit,
+    onFriendClick: (UserProfile) -> Unit,
+    onViewProfile: (UserProfile) -> Unit,
+    onMuteRoom: (Room) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var menuOpen by remember(row.key) { mutableStateOf(false) }
+    Box(modifier = modifier.fillMaxWidth()) {
+        val leading: @Composable () -> Unit = {
+            when {
+                row.isGroup -> GroupAvatar(people = row.people, size = 56.dp)
+                row.profile != null -> Avatar(
+                    userId = row.profile.id,
+                    name = row.profile.name,
+                    size = 56.dp,
+                    revision = row.profile.revision,
+                    online = row.online,
+                )
+                else -> Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(scheme.secondaryContainer),
+                )
+            }
+        }
+        val trailing: @Composable () -> Unit = {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                row.timeLabel?.let { label ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                if (row.unread) UnreadDot()
+            }
+        }
+        SegItem(
+            index = index,
+            count = count,
+            title = row.title,
+            modifier = Modifier.semantics(mergeDescendants = true) {
+                contentDescription = homeRowDescription(row, now)
+            },
+            supporting = row.supporting,
+            leading = leading,
+            trailing = trailing,
+            onClick = {
+                if (row.room != null) onChatClick(row.room) else row.profile?.let(onFriendClick)
+            },
+            onLongClick = if (row.room != null) {
+                {
+                    menuOpen = true
+                }
+            } else {
+                null
+            },
+            emphasized = row.unread,
+            verified = !row.isGroup && row.profile?.verified == true,
+        )
+        DropdownMenuPopup(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+            popupPositionProvider = MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below),
+        ) {
+            val profile = row.profile
+            val actionCount = if (profile != null) 2 else 1
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                if (profile != null) {
+                    DropdownMenuItem(
+                        onClick = {
+                            menuOpen = false
+                            onViewProfile(profile)
+                        },
+                        text = { Text("View profile") },
+                        shape = MenuDefaults.itemShape(0, actionCount).shape,
+                        leadingIcon = {
+                            Icon(painterResource(R.drawable.ic_person), contentDescription = null)
+                        },
+                    )
+                }
+                val muteIndex = if (profile != null) 1 else 0
+                DropdownMenuItem(
+                    onClick = {
+                        menuOpen = false
+                        row.room?.let(onMuteRoom)
+                    },
+                    text = { Text("Mute ${row.title}") },
+                    shape = MenuDefaults.itemShape(muteIndex, actionCount).shape,
+                    leadingIcon = {
+                        Icon(painterResource(R.drawable.ic_volume_off), contentDescription = null)
+                    },
+                    trailingContent = { UnsupportedIcon() },
+                    colors = MenuDefaults.itemColors(
+                        textColor = scheme.onSurfaceVariant,
+                        leadingIconColor = scheme.onSurfaceVariant,
+                        trailingIconColor = scheme.onSurfaceVariant,
+                    ),
+                )
+            }
+        }
+    }
+}
