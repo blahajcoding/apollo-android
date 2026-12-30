@@ -116,6 +116,7 @@ class FakeApolloRepository(
     override val me: MutableStateFlow<UserProfile?> = MutableStateFlow(initialMe)
     override val state: MutableStateFlow<AppState?> = MutableStateFlow(initialState)
     override val sync: MutableStateFlow<SyncStatus> = MutableStateFlow(SyncStatus.Idle)
+    override val needsProfile: MutableStateFlow<Boolean> = MutableStateFlow(initialMe == null)
     override val pendingMessages: MutableStateFlow<Map<String, List<PendingMessage>>> = MutableStateFlow(emptyMap())
     var refreshCalls = 0
     var setProfileCalls = 0

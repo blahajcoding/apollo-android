@@ -68,6 +68,7 @@ class DemoApolloRepository(
     override val state: StateFlow<AppState?> = _state
     private val _sync = MutableStateFlow<SyncStatus>(SyncStatus.Idle)
     override val sync: StateFlow<SyncStatus> = _sync
+    override val needsProfile: StateFlow<Boolean> = MutableStateFlow(false)
     private val _pending = MutableStateFlow<Map<String, List<PendingMessage>>>(emptyMap())
     override val pendingMessages: StateFlow<Map<String, List<PendingMessage>>> = _pending
 

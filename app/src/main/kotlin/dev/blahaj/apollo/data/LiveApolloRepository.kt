@@ -120,6 +120,8 @@ class LiveApolloRepository(
     override val state: StateFlow<AppState?> = _state
     private val _sync = MutableStateFlow<SyncStatus>(if (foreground.value) SyncStatus.Loading else SyncStatus.Idle)
     override val sync: StateFlow<SyncStatus> = _sync
+    private val _needsProfile = MutableStateFlow(false)
+    override val needsProfile: StateFlow<Boolean> = _needsProfile
     private val _pending = MutableStateFlow<Map<String, List<PendingMessage>>>(emptyMap())
     override val pendingMessages: StateFlow<Map<String, List<PendingMessage>>> = _pending
 
@@ -192,9 +194,15 @@ class LiveApolloRepository(
     }
 
     private suspend fun pollOnce(roomId: String?): Boolean = pollMutex.withLock {
-        if (_state.value == null && foreground.value) _sync.value = SyncStatus.Loading
+        if (_state.value == null && foreground.value && !_needsProfile.value) _sync.value = SyncStatus.Loading
         try {
-            if (_me.value == null) _me.value = client.getMe()
+            // A profile made while this was on its way must not be replaced by the older "none".
+            if (_me.value == null) client.getMe()?.let { _me.value = it }
+            _needsProfile.value = _me.value == null
+            if (_needsProfile.value) {
+                _sync.value = SyncStatus.Idle
+                return@withLock true
+            }
             val result = client.pollState(roomId = roomId, ignoreCachedEtag = false)
             if (result is PollStateResult.Updated) mergeState(result.state)
             _sync.value = SyncStatus.Idle
@@ -628,6 +636,7 @@ class LiveApolloRepository(
     ): Result<UserProfile> = mutate {
         val updated = client.setProfile(name, username, birthday, avatarJpeg)
         _me.value = updated
+        _needsProfile.value = false
         updated
     }
 

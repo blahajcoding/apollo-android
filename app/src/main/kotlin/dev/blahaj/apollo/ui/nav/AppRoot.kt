@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -156,7 +157,7 @@ private fun SignedInApp(
     onGroupLinkConsumed: () -> Unit,
 ) {
     val me by repo.me.collectAsState()
-    val appState by repo.state.collectAsState()
+    val needsProfile by repo.needsProfile.collectAsState()
     val sync by repo.sync.collectAsState()
     val scope = rememberCoroutineScope()
 
@@ -168,7 +169,7 @@ private fun SignedInApp(
     if (profile == null) {
         Surface(modifier = Modifier.fillMaxSize()) {
             when {
-                appState != null -> OnboardingScreen(repo = repo, onSignOut = { graph.signOut() })
+                needsProfile -> OnboardingScreen(repo = repo, onSignOut = { graph.signOut() })
                 sync is SyncStatus.Offline || sync is SyncStatus.Error -> {
                     val message = when (val s = sync) {
                         is SyncStatus.Offline -> "You're offline."
@@ -184,6 +185,10 @@ private fun SignedInApp(
                         Text(message, style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.height(12.dp))
                         Button(shapes = ButtonDefaults.shapes(), onClick = { scope.launch { repo.refresh() } }) { Text("Try again") }
+                        if (sync is SyncStatus.Error) {
+                            Spacer(Modifier.height(4.dp))
+                            TextButton(shapes = ButtonDefaults.shapes(), onClick = { graph.signOut() }) { Text("Sign out") }
+                        }
                     }
                 }
                 else -> CenterLoading(Modifier.fillMaxSize())

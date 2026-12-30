@@ -112,6 +112,45 @@ class LiveApolloRepositoryTest {
     }
 
     @Test
+    fun newAccountIsAskedForAProfileAndThenLoads() = runTest {
+        val server = FakeServer()
+        val made = AtomicBoolean(false)
+        server.handler = { rec ->
+            when {
+                rec.method == "GET" && rec.path == "/me" -> server.ok(rec, if (made.get()) profileJson(me) else "{\"profile\":null}")
+                rec.method == "PUT" && rec.path == "/me" -> {
+                    made.set(true)
+                    server.ok(rec, "{\"profile\":${profileJson(me)}}")
+                }
+                rec.path == "/state" && !made.get() -> server.ok(rec, "{\"error\":\"Complete your profile.\"}", code = 403)
+                rec.path == "/state" -> server.ok(rec, stateJson(baseState))
+                else -> error("unexpected ${rec.method} ${rec.path}")
+            }
+        }
+        val repo = LiveApolloRepository(testClient(server), backgroundScope, autoStart = false)
+        repo.refresh()
+        assertTrue(repo.needsProfile.value)
+        assertEquals(SyncStatus.Idle, repo.sync.value)
+        assertEquals(0, server.count { it.path == "/state" })
+
+        repo.setProfile("Avery Quinn", "averyq", "1999-04-12", null).getOrThrow()
+        assertFalse(repo.needsProfile.value)
+        assertEquals("averyq", repo.me.value?.username)
+        repo.refresh()
+        assertEquals(1, repo.state.value?.rooms?.size)
+    }
+
+    @Test
+    fun unreachableServerIsNotMistakenForAMissingProfile() = runTest {
+        val server = FakeServer()
+        server.handler = { throw IOException("no route") }
+        val repo = LiveApolloRepository(testClient(server), backgroundScope, autoStart = false)
+        repo.refresh()
+        assertFalse(repo.needsProfile.value)
+        assertTrue(repo.sync.value is SyncStatus.Offline)
+    }
+
+    @Test
     fun maps401ToSessionExpiredAndCallsCallback() = runTest {
         val server = FakeServer()
         val unauthorized = AtomicInteger(0)

@@ -87,6 +87,9 @@ interface ApolloRepository {
     val me: StateFlow<UserProfile?>
     val state: StateFlow<AppState?>
     val sync: StateFlow<SyncStatus>
+
+    /** True once Apollo has said this sign-in has no profile. Until one is made, everything but `/me` is refused. */
+    val needsProfile: StateFlow<Boolean>
     val pendingMessages: StateFlow<Map<String, List<PendingMessage>>>
 
     suspend fun refresh()
