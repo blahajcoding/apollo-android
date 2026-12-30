@@ -81,7 +81,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.luminance
 import coil3.Image
-import coil3.compose.AsyncImage
+import dev.blahaj.apollo.ui.components.FadingImage
 import dev.blahaj.apollo.ui.nav.LocalPageOnTop
 import dev.blahaj.apollo.ui.theme.PhotoTone
 import dev.blahaj.apollo.ui.theme.SystemBarIcons
@@ -733,7 +733,7 @@ private fun ProfileHeader(
         val headerPx = with(density) { headerHeight.toPx() }
         val statusBarPx = WindowInsets.statusBars.getTop(density).toFloat()
         if (!state.isCard && LocalPageOnTop.current && !covered && parallax < headerPx - statusBarPx) {
-            SystemBarIcons(whiteStatus = whiteStatusIconsOverHeader(tone, scheme.secondaryContainer, scheme.surface, parallax, statusBarPx, headerPx))
+            SystemBarIcons(whiteStatus = whiteStatusIconsOverHeader(tone, if (state.hasAvatar && model != null) scheme.surfaceContainerHigh else scheme.secondaryContainer, scheme.surface, parallax, statusBarPx, headerPx))
         }
         val bottomScrimHeight = if (hasPhoto) {
             contentHeight + 16.dp + ProfileBottomScrim.FADE_ABOVE_CONTENT
@@ -750,36 +750,32 @@ private fun ProfileHeader(
                 .fillMaxWidth()
                 .height(headerHeight),
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(scheme.secondaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = initials(profile.name).take(1),
-                    style = MaterialTheme.typography.displayLargeEmphasized.copy(
-                        fontSize = 160.sp,
-                        lineHeight = 176.sp,
-                    ),
-                    color = scheme.onSecondaryContainer,
-                )
-            }
-            if (model != null) {
-                AsyncImage(
-                    model = model,
-                    contentDescription = "${profile.name}'s profile photo",
-                    contentScale = ContentScale.Crop,
-                    onSuccess = { photo = it.result.image },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            translationY = parallax * 0.5f
-                            scaleX = 1.12f
-                            scaleY = 1.12f
-                        },
-                )
-            }
+            FadingImage(
+                model = model,
+                contentDescription = "${profile.name}'s profile photo",
+                onSuccess = { photo = it },
+                modifier = Modifier.fillMaxSize(),
+                imageModifier = Modifier.graphicsLayer {
+                    translationY = parallax * 0.5f
+                    scaleX = 1.12f
+                    scaleY = 1.12f
+                },
+                fallback = {
+                    Box(
+                        modifier = Modifier.fillMaxSize().background(scheme.secondaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = initials(profile.name).take(1),
+                            style = MaterialTheme.typography.displayLargeEmphasized.copy(
+                                fontSize = 160.sp,
+                                lineHeight = 176.sp,
+                            ),
+                            color = scheme.onSecondaryContainer,
+                        )
+                    }
+                },
+            )
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

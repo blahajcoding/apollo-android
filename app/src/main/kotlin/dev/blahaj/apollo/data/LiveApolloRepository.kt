@@ -201,6 +201,7 @@ class LiveApolloRepository(
     }
 
     override fun close() {
+        inlineStoryImages.evictAll()
         job.cancel()
         outbox?.close()
         client.token = null
@@ -357,7 +358,12 @@ class LiveApolloRepository(
         val image = story.image?.trim()
         if (!image.isNullOrEmpty()) {
             if (image.startsWith("https://")) return image
-            decodeBase64(image)?.let { return it }
+            val cached = inlineStoryImages.get(image)
+            if (cached != null) return cached
+            decodeBase64(image)?.let {
+                inlineStoryImages.put(image, it)
+                return it
+            }
             return client.storyImageUrl(story.mediaId ?: story.id)
         }
         if (story.video) {
@@ -383,6 +389,9 @@ class LiveApolloRepository(
         if (image.startsWith("https://")) return image
         return decodeBase64(image) ?: client.eventImageUrl(event.id, event.coverRevision)
     }
+
+    // Stories can carry their picture inline. Decoding once keeps the same image when a tile scrolls back into view.
+    private val inlineStoryImages = InlineImageCache()
 
     private fun decodeBase64(value: String): Bitmap? {
         val data = value.substringAfter("base64,", value)

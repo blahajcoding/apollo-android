@@ -2,6 +2,12 @@
 
 The section of a version becomes its release notes, which the app shows before updating.
 
+## 0.2.2
+
+- Story tiles, thumbnails and profile pictures now use a calm neutral background while they load, and fade in when they're ready
+- Pictures that are already loaded no longer flash again when you scroll back to them
+- Story photos now fade in even when they're ready as soon as the story opens
+
 ## 0.2.1
 
 - Going back to the previous tab now finishes with a smooth animation after you let go, and when you press back

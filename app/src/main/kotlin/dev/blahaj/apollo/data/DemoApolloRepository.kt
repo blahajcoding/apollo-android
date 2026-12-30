@@ -111,9 +111,12 @@ class DemoApolloRepository(
         }
     }
 
+    private val storyImageCache = InlineImageCache()
+
     override fun storyModel(story: Story): Any? {
         val image = story.image ?: return null
-        return decodeBase64(image)
+        storyImageCache.get(image)?.let { return it }
+        return decodeBase64(image)?.also { storyImageCache.put(image, it) }
     }
 
     override fun eventModel(event: MeetupEvent): Any? {

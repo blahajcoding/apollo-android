@@ -63,15 +63,13 @@ fun EmberBackground(
 @Composable
 fun EventCover(event: MeetupEvent, modifier: Modifier = Modifier) {
     val model = LocalRepo.current.eventModel(event)
-    var failed by remember(model) { mutableStateOf(false) }
     Box(modifier = modifier) {
-        if (model != null && !failed) {
-            AsyncImage(
+        if (model != null) {
+            FadingImage(
                 model = model,
-                contentDescription = null,
                 contentScale = ContentScale.Crop,
-                onError = { failed = true },
                 modifier = Modifier.matchParentSize(),
+                fallback = { GeneratedEventCover(event.id) },
             )
         } else {
             GeneratedEventCover(event.id)
@@ -137,9 +135,8 @@ fun StoryThumb(
             .semantics { contentDescription = description },
     ) {
         if (model != null) {
-            AsyncImage(
+            FadingImage(
                 model = model,
-                contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )

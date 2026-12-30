@@ -22,8 +22,11 @@ class GraphemeTest : ScreenshotTest() {
 
     @Test
     fun avatarShowsFirstGrapheme() {
+        val repo = object : dev.blahaj.apollo.data.ApolloRepository by w5Repo() {
+            override fun avatarModel(userId: String, revision: String?): Any? = null
+        }
         compose.setContent {
-            W5Providers(w5Repo()) {
+            W5Providers(repo) {
                 Avatar(userId = "u-emoji", name = "😀 Maya", size = 56.dp)
             }
         }

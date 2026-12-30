@@ -38,8 +38,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -60,9 +63,9 @@ import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.LocalSnackbar
 import dev.blahaj.apollo.ui.LocalUnsupported
 import dev.blahaj.apollo.ui.components.ApolloSheet
+import dev.blahaj.apollo.ui.components.cachedImage
 import dev.blahaj.apollo.ui.components.ReportSheet
 import dev.blahaj.apollo.ui.components.ButtonLoading
-import dev.blahaj.apollo.ui.components.CenterLoading
 import dev.blahaj.apollo.ui.components.LabeledField
 import dev.blahaj.apollo.ui.components.MediaIconButton
 import dev.blahaj.apollo.ui.nav.Route
@@ -146,7 +149,16 @@ internal fun StoryViewerScreenInternal(
         Box(
             modifier = Modifier.fillMaxSize().background(Color.Black),
             contentAlignment = Alignment.Center,
-        ) { CenterLoading() }
+        ) {
+            @OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+            androidx.compose.material3.ContainedLoadingIndicator(
+                containerColor = Color(0xFF393634),
+                indicatorColor = Color.White,
+                modifier = Modifier
+                    .size(48.dp)
+                    .semantics { contentDescription = "Loading story" },
+            )
+        }
         return
     }
     if (queue == null || story == null || currentGroup == null) {
@@ -190,11 +202,21 @@ internal fun StoryViewerScreenInternal(
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     var retryKey by remember(story.id) { mutableIntStateOf(0) }
-    // Photo and video stories start as loading on a neutral dark frame, so nothing coloured flashes before the media arrives.
+    // Photo and video stories start as loading on a neutral dark frame, unless the picture is already in memory.
     var media by remember(story.id) {
-        mutableStateOf<StoryMediaUi>(if (story.image != null || story.video) StoryMediaUi.Loading else StoryMediaUi.Background)
+        val cachedModel = if (!story.video && story.image != null) repo.storyModel(story) else null
+        val initial: StoryMediaUi = when {
+            !story.video && cachedModel is Bitmap -> StoryMediaUi.Photo(cachedModel, ready = true)
+            !story.video && cachedModel != null && cachedImage(context, cachedModel) != null -> StoryMediaUi.Photo(cachedModel, ready = true)
+            story.image != null || story.video -> StoryMediaUi.Loading
+            else -> StoryMediaUi.Background
+        }
+        mutableStateOf(initial)
     }
-    var poster by remember(story.id) { mutableStateOf<Any?>(null) }
+    var poster by remember(story.id) {
+        val initial = media
+        mutableStateOf<Any?>(if (initial is StoryMediaUi.Photo) initial.model else null)
+    }
     var videoDurationMs by remember(story.id) { mutableLongStateOf(0L) }
     var videoPositionMs by remember(story.id) { mutableLongStateOf(0L) }
     var videoReady by remember(story.id) { mutableStateOf(false) }
