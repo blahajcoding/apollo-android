@@ -163,6 +163,7 @@ internal fun buildDemoSeed(now: Long): DemoSeed {
     val priyaMessages = listOf(
         msg("user-me", 540, "Shared a story", storyCard = StoryCard("share", "story-me-1", "sent", "public", now + 20 * 3600)),
         msg("user-priya", 530, "Shared a story", storyCard = StoryCard("share")),
+        msg("user-me", 525, "Where was this?", storyCard = StoryCard("reply", "story-priya-1", audience = "public", expires = now + 16 * 3600)),
         msg("user-priya", 520, "Slides are almost done."),
         msg("user-priya", 500, "Sending the slides tonight."),
     )

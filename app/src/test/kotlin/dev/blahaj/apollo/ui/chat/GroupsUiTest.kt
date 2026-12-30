@@ -29,6 +29,10 @@ import dev.blahaj.apollo.ui.stories.StoryPeopleUi
 import dev.blahaj.apollo.ui.stories.StoryPerson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.swipeDown
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -158,6 +162,29 @@ class GroupsUiTest : ScreenshotTest() {
         compose.onNodeWithText("Leave").performClick()
         compose.waitUntil(5_000) { nav.backs > 0 }
         assertTrue(repo.state.value!!.rooms.none { it.id == GROUP })
+    }
+
+    @Test
+    fun theChatFollowsNewMessagesUnlessYouScrolledUp() {
+        val repo = demoRepo()
+        fun arrive(text: String) = runBlocking { repo.sendMessage(GROUP, text = text) }
+        repeat(20) { arrive("Earlier $it") }
+        compose.setContent { UiEnv(repo = repo, navigator = FakeNavigator()) { ChatScreen(GROUP) } }
+        waitFor("Earlier 19")
+        arrive("Just in")
+        compose.waitForIdle()
+        compose.onNodeWithText("Just in").assertIsDisplayed()
+        compose.onNodeWithText("New messages").assertDoesNotExist()
+
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeDown() }
+        compose.waitForIdle()
+        arrive("While reading")
+        compose.waitForIdle()
+        compose.onNodeWithText("While reading").assertDoesNotExist()
+        compose.onNodeWithText("New messages").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("While reading").assertIsDisplayed()
+        compose.onNodeWithText("New messages").assertDoesNotExist()
     }
 
     @Test

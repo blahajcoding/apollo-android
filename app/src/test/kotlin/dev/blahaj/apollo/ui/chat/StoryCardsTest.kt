@@ -32,7 +32,19 @@ class StoryCardsTest {
         assertEquals("Invited you to collaborate" to "On your profile", text(invite.copy(status = CARD_LISTED), false))
         assertEquals("You shared a story" to "Public", text(StoryCard("share", "s1", "sent", "public"), true))
         assertEquals("Shared a story" to null, text(StoryCard("share", "s1"), false))
+        assertEquals("You replied to their story" to null, text(StoryCard("reply", "s1", audience = "public"), true))
+        assertEquals("Replied to your story" to null, text(StoryCard("reply", "s1"), false))
+        assertEquals("Story unavailable" to "Story reply", text(StoryCard("reply"), true))
         assertEquals("Story unavailable" to "Collaboration invitation", text(StoryCard("tag"), false))
+    }
+
+    @Test
+    fun wordsSentWithAStoryAreKept() {
+        assertEquals("Hello", storyCardNote(" Hello "))
+        assertNull(storyCardNote("Shared a story"))
+        assertNull(storyCardNote("Invited you to collaborate on a story"))
+        assertNull(storyCardNote(" "))
+        assertNull(storyCardNote(null))
     }
 
     @Test

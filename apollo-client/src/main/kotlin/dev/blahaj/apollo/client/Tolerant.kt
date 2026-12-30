@@ -96,6 +96,12 @@ private fun reportUnknownFields(descriptor: SerialDescriptor, element: JsonObjec
         val type = (element["kind"] as? JsonPrimitive)?.content.orEmpty()
         ShapeLog.report("Notification type ${ShapeLog.fieldName(type)}: ${ShapeLog.kind(element)}")
     }
+    if (descriptor == Message.serializer().descriptor) {
+        (element["storyCard"] as? JsonObject)?.let { card ->
+            fun word(key: String) = ShapeLog.fieldName((card[key] as? JsonPrimitive)?.content.orEmpty())
+            ShapeLog.report("Story card kind ${word("kind")}, status ${word("status")}: ${ShapeLog.kind(card)}")
+        }
+    }
     if (descriptor == MeetupEvent.serializer().descriptor) ShapeLog.report("Event: ${ShapeLog.kind(element)}")
     for ((key, value) in element) {
         if (descriptor == Story.serializer().descriptor && key == "embed") continue // unpacked by StorySerializer

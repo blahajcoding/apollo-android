@@ -102,7 +102,7 @@ data class Message(
 /** A story sent into a chat. Once the story is gone the server keeps only [kind]. */
 @Serializable
 data class StoryCard(
-    /** "tag" for an invitation to collaborate, "share" for a story someone sent. */
+    /** "tag" for an invitation to collaborate, "share" for a story someone sent, "reply" for the one a message answers (seen live, no status). */
     val kind: String,
     @Serializable(with = TolerantStringOrNullSerializer::class) val id: String? = null,
     /** "sent" for the sender; "pending", "listed" or "hidden" for the person invited. */
@@ -112,6 +112,7 @@ data class StoryCard(
     @Serializable(with = TolerantLongOrNullSerializer::class) val expires: Long? = null,
 ) {
     val isInvitation: Boolean get() = kind == "tag"
+    val isReply: Boolean get() = kind == "reply"
 }
 
 /** What sending a story does: ask someone to put it on their profile too, or only show it to them. */

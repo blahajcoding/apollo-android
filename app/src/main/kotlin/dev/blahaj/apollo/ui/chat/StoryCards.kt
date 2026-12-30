@@ -39,7 +39,15 @@ fun storyCardText(card: StoryCard, mine: Boolean, toGroup: Boolean = false): Sto
         else -> null
     }
     return when {
-        card.isGone -> StoryCardText("Story unavailable", if (card.isInvitation) "Collaboration invitation" else "Shared story")
+        card.isGone -> StoryCardText(
+            "Story unavailable",
+            when {
+                card.isInvitation -> "Collaboration invitation"
+                card.isReply -> "Story reply"
+                else -> "Shared story"
+            },
+        )
+        card.isReply -> StoryCardText(if (mine) "You replied to their story" else "Replied to your story", null)
         !card.isInvitation -> StoryCardText(if (mine) "You shared a story" else "Shared a story", audience)
         mine -> StoryCardText(if (toGroup) "You sent an invitation to collaborate" else "You invited them to collaborate", "Invitation sent")
         else -> StoryCardText(
@@ -53,6 +61,11 @@ fun storyCardText(card: StoryCard, mine: Boolean, toGroup: Boolean = false): Sto
     }
 }
 
+/** What someone wrote along with a story. Without words of their own the server fills in a line that only repeats the card. */
+fun storyCardNote(text: String?): String? = text?.trim()?.takeIf { it.isNotEmpty() && it !in CARD_LINES }
+
+private val CARD_LINES = setOf("Shared a story", "Invited you to collaborate on a story")
+
 /** Whether the invited person can put the story on their profile (true), take it off (false), or neither (null). */
 fun invitationOffer(card: StoryCard, mine: Boolean, now: Long): Boolean? = when {
     mine || !card.isInvitation || card.isGone -> null
@@ -60,12 +73,12 @@ fun invitationOffer(card: StoryCard, mine: Boolean, now: Long): Boolean? = when 
     else -> card.status != CARD_LISTED
 }
 
-/** The story behind a card: usually already here, otherwise from the profile of whoever sent it. */
-suspend fun findCardStory(repo: ApolloRepository, card: StoryCard, sender: String): Story? {
+/** The story behind a card: usually already here, otherwise from the profile of its [owner]. */
+suspend fun findCardStory(repo: ApolloRepository, card: StoryCard, owner: String): Story? {
     val id = card.id ?: return null
     fun List<Story>.match() = firstOrNull { it.id.equals(id, ignoreCase = true) }
     return repo.state.value?.stories.orEmpty().match()
-        ?: repo.getProfile(sender).getOrNull()?.let { (it.stories + it.pins).match() }
+        ?: repo.getProfile(owner).getOrNull()?.let { (it.stories + it.pins).match() }
 }
 
 data class StoryCardUi(

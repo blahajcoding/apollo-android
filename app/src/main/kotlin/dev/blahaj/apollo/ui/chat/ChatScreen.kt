@@ -91,6 +91,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -260,7 +261,9 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     var photoDraft by remember { mutableStateOf<PhotoDraft?>(null) }
     var removeFriendDialog by remember { mutableStateOf(false) }
     val reactionOverrides = remember(roomId) { mutableStateMapOf<Long, List<MessageReaction>>() }
-    var lastSeenCount by remember(roomId) { mutableStateOf(-1) }
+    var atEnd by remember(roomId) { mutableStateOf(true) }
+    var seenSeq by remember(roomId) { mutableStateOf<Long?>(null) }
+    var seenPending by remember(roomId) { mutableStateOf<String?>(null) }
     var searchQuery by rememberSaveable(roomId) { mutableStateOf<String?>(null) }
     var searchPosition by rememberSaveable(roomId) { mutableStateOf(0) }
     var searchLoading by remember(roomId) { mutableStateOf(false) }
@@ -326,12 +329,21 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
             highlightSeq = seq
         }
     }
-    val visibleCount = messages.size + pending.size
-    LaunchedEffect(visibleCount, room?.id) {
-        if (lastSeenCount >= 0 && visibleCount > lastSeenCount && listState.firstVisibleItemIndex > 0) {
-            showNewMessages = true
+    // The list keeps its place when something arrives below, so being at the end has to be remembered from the last scroll.
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling) atEnd = listState.firstVisibleItemIndex == 0
         }
-        lastSeenCount = visibleCount
+    }
+    val newestSeq = messages.lastOrNull()?.seq
+    val newestPending = pending.lastOrNull()?.clientId
+    LaunchedEffect(newestSeq, newestPending, room?.id) {
+        val sending = newestPending != null && newestPending != seenPending
+        val delivered = seenPending != null && newestPending != seenPending
+        val arrived = seenSeq != null && newestSeq != null && newestSeq > seenSeq!!
+        seenSeq = newestSeq
+        seenPending = newestPending
+        if (sending || (arrived && (atEnd || delivered))) listState.animateScrollToItem(0) else if (arrived) showNewMessages = true
     }
     LaunchedEffect(listState.firstVisibleItemIndex) {
         if (listState.firstVisibleItemIndex == 0 && showNewMessages) showNewMessages = false
@@ -392,7 +404,9 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         }
         openingCard = true
         scope.launch {
-            val story = findCardStory(repo, card, message.sender)
+            // A reply is about the other person's story; everything else is sent by whoever posted it.
+            val owner = if (card.isReply) listOf(me?.id, otherId).firstOrNull { it != null && it != message.sender } else message.sender
+            val story = findCardStory(repo, card, owner ?: message.sender)
             openingCard = false
             if (story == null) {
                 snackbar.show("Couldn't open this story. It may have ended.")
@@ -1842,7 +1856,7 @@ private fun bubbleDescription(
     val parts = mutableListOf(senderName)
     spec.time?.let { parts.add(it) }
     if (!spec.blast) Unit
-    spec.card?.text?.let { return (parts + listOfNotNull(it.title, it.subtitle)).joinToString(", ") }
+    spec.card?.text?.let { return (parts + listOfNotNull(it.title, it.subtitle, storyCardNote(spec.text))).joinToString(", ") }
     val body = spec.text?.trim()?.takeIf { it.isNotEmpty() } ?: run {
         val kind = mediaKindFor(
             image = spec.image,
@@ -1911,8 +1925,11 @@ private fun BubbleContent(
             Spacer(Modifier.height(6.dp))
         }
         if (spec.card != null) {
-            // The card says what the message's own text says.
             StoryCardContent(spec.card, contentColor, onAnswerInvitation)
+            storyCardNote(spec.text)?.let { note ->
+                Spacer(Modifier.height(10.dp))
+                Text(text = note, style = MaterialTheme.typography.bodyLarge, color = contentColor)
+            }
             return@Column
         }
         val mediaKind = mediaKindFor(
