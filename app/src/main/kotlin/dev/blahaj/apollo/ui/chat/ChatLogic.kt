@@ -122,6 +122,10 @@ fun isInlineImage(value: String?): Boolean {
     return v.length > 128 && v.all { it.isLetterOrDigit() || it in "+/=\r\n" }
 }
 
+/** Only words can be changed, and only in what I wrote myself: a blast or a sent story has text of its own. */
+fun canEdit(message: Message): Boolean =
+    message.unsent != true && message.blast != true && message.storyCard?.isReply != false && !message.text.isNullOrBlank()
+
 fun messageToQuote(message: Message): MessageQuote = MessageQuote(
     seq = message.seq,
     sender = message.sender,

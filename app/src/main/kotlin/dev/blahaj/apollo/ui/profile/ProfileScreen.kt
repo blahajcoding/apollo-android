@@ -6,7 +6,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.asPaddingValues
@@ -30,8 +29,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -54,7 +51,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -63,14 +59,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
@@ -89,13 +82,13 @@ import dev.blahaj.apollo.data.profileShareText
 import dev.blahaj.apollo.R
 import dev.blahaj.apollo.client.AppState
 import dev.blahaj.apollo.client.ProfileDetailResponse
-import dev.blahaj.apollo.client.Story
 import dev.blahaj.apollo.client.UserProfile
 import dev.blahaj.apollo.data.SyncStatus
 import dev.blahaj.apollo.ui.LocalNavigator
 import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.LocalSnackbar
 import dev.blahaj.apollo.ui.LocalUnsupported
+import dev.blahaj.apollo.ui.chat.BlockDialog
 import dev.blahaj.apollo.ui.components.NameWithBadge
 import dev.blahaj.apollo.ui.components.CenterLoading
 import dev.blahaj.apollo.ui.components.ConfirmDialog
@@ -145,6 +138,7 @@ fun ProfileScreen(userId: String, isTab: Boolean = false) {
     var error by remember(userId) { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
     var showRemoveDialog by remember { mutableStateOf(false) }
+    var askBlock by remember { mutableStateOf(false) }
 
     val relation = friendRelation(userId, me?.id, appState)
     val isSelf = relation == FriendRelation.Self
@@ -225,6 +219,7 @@ fun ProfileScreen(userId: String, isTab: Boolean = false) {
         }
     }
 
+    if (askBlock) BlockDialog(userId, displayName, onDismiss = { askBlock = false }, onBlocked = { navigator.backToTabs() })
     if (showRemoveDialog) {
         ConfirmDialog(
             title = "Remove friend?",
@@ -311,15 +306,7 @@ fun ProfileScreen(userId: String, isTab: Boolean = false) {
                 "Reports can't be sent from Android yet. To reach Apollo's review team, report this profile in the iPhone app.",
             )
         },
-        onBlock = {
-            val canRemove = relation == FriendRelation.Friend
-            unsupported.show(
-                "Blocking someone",
-                "Blocking isn't available on Android yet. You can remove this friend now, and block them in the iPhone app.",
-                altLabel = if (canRemove) "Remove friend" else null,
-                onAlt = if (canRemove) ({ showRemoveDialog = true }) else null,
-            )
-        },
+        onBlock = { askBlock = true },
     )
 }
 
@@ -752,7 +739,6 @@ private fun ProfileHeader(
                                         onClick = onBlock,
                                         icon = R.drawable.ic_block,
                                         destructive = true,
-                                        unsupported = true,
                                     ),
                                 ),
                             ),

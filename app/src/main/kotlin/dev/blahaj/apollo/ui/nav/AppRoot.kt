@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -271,8 +270,7 @@ private fun SignedInNav(
         else -> Unit
     }
 
-    val marks by graph.settings.chatMarks.collectAsState()
-    val chatsUnread = appState?.rooms?.count { it.unread || it.id in marks.unread } ?: 0
+    val chatsUnread = appState?.rooms?.count { it.unread || it.reminder != null } ?: 0
     val requests = appState?.incoming?.size ?: 0
 
     CompositionLocalProvider(

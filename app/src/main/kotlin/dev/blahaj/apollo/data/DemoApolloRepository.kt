@@ -713,6 +713,63 @@ class DemoApolloRepository(
 
     override fun groupPhotoModel(room: Room): Any? = room.group?.picture?.let { groupPhotos[room.id] }
 
+    override suspend fun editMessage(seq: Long, text: String, clientId: String): Result<Unit> = resultOf {
+        updateState { st ->
+            st.copy(rooms = st.rooms.map { room ->
+                room.copy(messages = room.messages.map { if (it.seq == seq) it.copy(text = text, editCount = (it.editCount ?: 0) + 1) else it })
+            })
+        }
+    }
+
+    override suspend fun setChatPinned(roomId: String, pinned: Boolean): Result<Unit> = resultOf {
+        updateRoom(requireRoom(roomId).id) { it.copy(pinPriority = if (pinned) it.revision ?: 0 else null) }
+    }
+
+    override suspend fun setChatMuted(roomId: String, until: Long): Result<Unit> = resultOf {
+        updateRoom(requireRoom(roomId).id) { it.copy(mutedUntil = until.takeIf { it != 0L }) }
+    }
+
+    override suspend fun setChatUnread(roomId: String, unread: Boolean): Result<Unit> = resultOf {
+        updateRoom(requireRoom(roomId).id) { it.copy(unread = unread, reminder = if (unread) "demo" else null) }
+    }
+
+    override suspend fun clearChat(roomId: String): Result<Unit> = resultOf {
+        updateRoom(requireRoom(roomId).id) { it.copy(messages = emptyList(), hasEarlier = false, unread = false, reminder = null) }
+    }
+
+    override suspend fun setBlocked(userId: String, blocked: Boolean): Result<Unit> = resultOf {
+        val person = findProfile(userId) ?: throw NoSuchElementException("User unavailable.")
+        updateState { st ->
+            if (!blocked) return@updateState st.copy(blocked = st.blocked.filterNot { it.id == userId })
+            st.copy(
+                friends = st.friends.filterNot { it.id == userId },
+                blocked = st.blocked.filterNot { it.id == userId } + person,
+                stories = st.stories.filterNot { it.author == userId },
+                rooms = st.rooms.filterNot { room -> room.group == null && room.members.any { it.id == userId } },
+            )
+        }
+    }
+
+    override suspend fun replyToStory(roomId: String, storyId: String, text: String, clientId: String): Result<Long?> = resultOf {
+        val story = requireStory(storyId)
+        val message = Message(
+            clientID = clientId,
+            seq = nextSeq++,
+            sender = requireMe().id,
+            text = text,
+            sent = true,
+            created = ApolloTime(clock()),
+            storyCard = StoryCard("reply", story.id, audience = if (story.public) "public" else "friends", expires = story.created.epochSeconds + 24 * 3600),
+        )
+        updateRoom(requireRoom(roomId).id) { it.copy(messages = it.messages + message) }
+        message.seq
+    }
+
+    override suspend fun getStory(storyId: String, messageSeq: Long?): Result<Story> = resultOf { requireStory(storyId) }
+
+    override fun markStoryViewed(storyId: String) =
+        updateState { st -> st.copy(stories = st.stories.map { if (it.id == storyId) it.copy(viewed = true) else it }) }
+
     private fun requireStory(storyId: String): Story =
         _state.value?.stories?.firstOrNull { it.id == storyId } ?: throw NoSuchElementException("This story is no longer available.")
 

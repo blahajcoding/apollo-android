@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.blahaj.apollo.R
 import dev.blahaj.apollo.client.AppState
+import dev.blahaj.apollo.client.UserProfile
 import dev.blahaj.apollo.client.PRIVACY_AUDIENCES
 import dev.blahaj.apollo.client.ProfilePrivacy
 import dev.blahaj.apollo.data.SyncStatus
@@ -59,6 +60,7 @@ import dev.blahaj.apollo.ui.LocalUnsupported
 import dev.blahaj.apollo.ui.components.ApolloTopBar
 import dev.blahaj.apollo.ui.components.Avatar
 import dev.blahaj.apollo.ui.components.CenterLoading
+import dev.blahaj.apollo.ui.components.ConfirmDialog
 import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.EmptyState
 import dev.blahaj.apollo.ui.components.OfflineBanner
@@ -66,7 +68,6 @@ import dev.blahaj.apollo.ui.components.SectionHeader
 import dev.blahaj.apollo.ui.components.SegItem
 import dev.blahaj.apollo.ui.components.UnsupportedIcon
 import dev.blahaj.apollo.ui.events.serverText
-import dev.blahaj.apollo.ui.theme.Space
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,6 +89,7 @@ fun ProfilePrivacyScreen() {
     val appState by repo.state.collectAsStateWithLifecycle()
     val sync by repo.sync.collectAsStateWithLifecycle()
     LaunchedEffect(repo) { if (repo.state.value == null) repo.refresh() }
+    var unblocking by remember { mutableStateOf<UserProfile?>(null) }
     val currentSync = sync
     // A change shows at once and goes away again if the server refuses it.
     val edits = remember(repo) { mutableStateMapOf<String, (AppState) -> AppState>() }
@@ -130,7 +132,25 @@ fun ProfilePrivacyScreen() {
             change("receipts", { it.copy(chatActivity = it.chatActivity?.copy(receipts = to)) }) { repo.setChatActivity(receipts = to) }
         },
         onMuteBlasts = { to -> change("blasts", { it.copy(blast = it.blast?.copy(muted = to)) }) { repo.setBlastsMuted(to) } },
+        onUnblock = { unblocking = it },
     )
+    unblocking?.let { person ->
+        ConfirmDialog(
+            title = "Unblock ${person.name}?",
+            body = "You won't be friends again until one of you sends a request.",
+            confirm = "Unblock",
+            onConfirm = {
+                unblocking = null
+                scope.launch {
+                    repo.setBlocked(person.id, false).fold(
+                        onSuccess = { snackbar.show(if (repo.isDemo) "Unblocked ${person.name} (demo)" else "Unblocked ${person.name}") },
+                        onFailure = { snackbar.show(it.serverText()) },
+                    )
+                }
+            },
+            onDismiss = { unblocking = null },
+        )
+    }
 }
 
 private fun AppState.privacy(edit: ProfilePrivacy.() -> ProfilePrivacy): AppState = copy(profilePrivacy = profilePrivacy?.edit())
@@ -148,6 +168,7 @@ fun ProfilePrivacyContent(
     onTyping: (Boolean) -> Unit = {},
     onReceipts: (Boolean) -> Unit = {},
     onMuteBlasts: (Boolean) -> Unit = {},
+    onUnblock: (UserProfile) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val unsupported = LocalUnsupported.current
@@ -272,18 +293,10 @@ fun ProfilePrivacyContent(
                                             )
                                         },
                                         trailing = {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(
-                                                    text = "Unblock",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = scheme.onSurfaceVariant,
-                                                )
-                                                Spacer(Modifier.width(8.dp))
-                                                UnsupportedIcon()
-                                            }
+                                            Text(text = "Unblock", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
                                         },
                                         onClick = {
-                                            unsupported.show("Unblocking", UNBLOCK_BODY)
+                                            onUnblock(person)
                                         },
                                     )
                                 }

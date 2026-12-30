@@ -1,7 +1,6 @@
 package dev.blahaj.apollo.ui.chat
 
 import dev.blahaj.apollo.ui.stories.StoryViewerSource
-import dev.blahaj.apollo.ui.settings.LocalSettingsStore
 import dev.blahaj.apollo.ui.nav.PageBackHandler
 import dev.blahaj.apollo.ui.components.SearchField
 import dev.blahaj.apollo.ui.components.RoomAvatar
@@ -82,8 +81,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -121,6 +118,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
+import dev.blahaj.apollo.data.lastMessage
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -137,7 +139,6 @@ import dev.blahaj.apollo.data.PendingMessage
 import dev.blahaj.apollo.data.PendingStatus
 import dev.blahaj.apollo.data.Photos
 import dev.blahaj.apollo.data.SyncStatus
-import dev.blahaj.apollo.data.daySeparator
 import dev.blahaj.apollo.data.roomTitle
 import dev.blahaj.apollo.data.userMessage
 import dev.blahaj.apollo.ui.LocalNavigator
@@ -146,7 +147,6 @@ import dev.blahaj.apollo.ui.LocalSnackbar
 import dev.blahaj.apollo.ui.LocalUnsupported
 import dev.blahaj.apollo.ui.components.ApolloSheet
 import dev.blahaj.apollo.ui.components.Avatar
-import dev.blahaj.apollo.ui.components.ButtonLoading
 import dev.blahaj.apollo.ui.components.CenterLoading
 import dev.blahaj.apollo.ui.components.ConfirmDialog
 import dev.blahaj.apollo.ui.components.DemoChip
@@ -156,7 +156,6 @@ import dev.blahaj.apollo.ui.components.OfflineBanner
 import dev.blahaj.apollo.ui.components.UnsupportedIcon
 import dev.blahaj.apollo.ui.home.rememberNow
 import dev.blahaj.apollo.ui.nav.Route
-import dev.blahaj.apollo.ui.theme.Space
 import java.util.Base64
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -175,13 +174,16 @@ data class ChatUiState(
     val search: ChatSearchUi? = null,
     /** The invitation whose answer is on its way. */
     val answeringSeq: Long? = null,
+    /** My message that is being changed in the composer. */
+    val editingSeq: Long? = null,
+    val savingEdit: Boolean = false,
 )
 
 enum class ChatMenuAction { ViewProfile, GroupDetails, Search, NewEvent, Mute, Report, Block, LeaveGroup, ClearChat }
 
 private const val SEARCH_PAGES = 5
-internal const val CLEAR_UNSUPPORTED = "Clearing a chat isn't available on Android yet. You can clear it in the iPhone app."
-private const val BLOCK_MEMBER_UNSUPPORTED = "Blocking isn't available on Android yet. You can block a member in the iPhone app."
+private const val TYPING_REPEAT_MS = 4_000L
+private const val TYPING_IDLE_MS = 5_000L
 
 private data class PhotoDraft(val bytes: ByteArray)
 
@@ -259,7 +261,6 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     var loadingEarlier by remember(roomId) { mutableStateOf(false) }
     var historyError by remember(roomId) { mutableStateOf<String?>(null) }
     var photoDraft by remember { mutableStateOf<PhotoDraft?>(null) }
-    var removeFriendDialog by remember { mutableStateOf(false) }
     val reactionOverrides = remember(roomId) { mutableStateMapOf<Long, List<MessageReaction>>() }
     var atEnd by remember(roomId) { mutableStateOf(true) }
     var seenSeq by remember(roomId) { mutableStateOf<Long?>(null) }
@@ -271,7 +272,15 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     var leaving by remember(roomId) { mutableStateOf(false) }
     var answeringSeq by remember(roomId) { mutableStateOf<Long?>(null) }
     var openingCard by remember(roomId) { mutableStateOf(false) }
-    val marks = LocalSettingsStore.current
+    var editingSeq by rememberSaveable(roomId) { mutableStateOf<Long?>(null) }
+    var editClientId by rememberSaveable(roomId) { mutableStateOf("") }
+    var editSentText by rememberSaveable(roomId) { mutableStateOf<String?>(null) }
+    var inputBeforeEdit by rememberSaveable(roomId) { mutableStateOf("") }
+    var savingEdit by remember(roomId) { mutableStateOf(false) }
+    var muting by remember(roomId) { mutableStateOf(false) }
+    var askClear by remember(roomId) { mutableStateOf(false) }
+    var pickingMember by remember(roomId) { mutableStateOf(false) }
+    var blocking by remember(roomId) { mutableStateOf<GroupMember?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -294,10 +303,33 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     DisposableEffect(roomId) {
         onDispose { ActiveChatRoom.release(repo, roomId) }
     }
-    // Opening a chat reads it, also when it was only marked as unread here.
-    LaunchedEffect(roomId, marks) { marks?.setChatUnread(roomId, false) }
-
     val room = state?.rooms?.firstOrNull { it.id == roomId }
+    // Being in the chat reads it, also when I marked it as unread myself. Not repeated if the server keeps saying unread.
+    val newest = room?.let(::lastMessage)?.seq
+    LaunchedEffect(roomId, newest, room?.unread, room?.reminder) {
+        if (newest != null && (room.unread || room.reminder != null)) repo.setChatUnread(roomId, false)
+    }
+    LaunchedEffect(roomId) {
+        var shownAt = 0L
+        fun stop() {
+            if (shownAt != 0L) repo.setTyping(roomId, false)
+            shownAt = 0L
+        }
+        try {
+            snapshotFlow { input.takeIf { editingSeq == null }.orEmpty() }.drop(1).collectLatest { text ->
+                if (text.isBlank()) return@collectLatest stop()
+                val time = System.currentTimeMillis()
+                if (time - shownAt >= TYPING_REPEAT_MS) {
+                    shownAt = time
+                    repo.setTyping(roomId, true)
+                }
+                delay(TYPING_IDLE_MS)
+                stop()
+            }
+        } finally {
+            stop()
+        }
+    }
     val pending = pendingMap[roomId].orEmpty()
     val messages = remember(room?.messages) {
         room?.messages.orEmpty().distinctBy { it.seq }.sortedBy { it.seq }
@@ -406,7 +438,7 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         scope.launch {
             // A reply is about the other person's story; everything else is sent by whoever posted it.
             val owner = if (card.isReply) listOf(me?.id, otherId).firstOrNull { it != null && it != message.sender } else message.sender
-            val story = findCardStory(repo, card, owner ?: message.sender)
+            val story = findCardStory(repo, card, owner ?: message.sender, message.seq)
             openingCard = false
             if (story == null) {
                 snackbar.show("Couldn't open this story. It may have ended.")
@@ -453,9 +485,42 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         }
     }
 
+    fun stopEditing() {
+        editingSeq = null
+        input = inputBeforeEdit
+        inputBeforeEdit = ""
+    }
+
+    fun startEditing(message: Message) {
+        if (editingSeq == null) inputBeforeEdit = input
+        editingSeq = message.seq
+        editSentText = null
+        input = message.text.orEmpty()
+        selectedSeq = null
+        replyToSeq = null
+    }
+
+    fun saveEdit(messageSeq: Long, text: String) {
+        if (savingEdit) return
+        if (messages.firstOrNull { it.seq == messageSeq }?.text == text) return stopEditing()
+        // Only the same words again are a retry: under the old id the server could keep the first attempt's text.
+        if (text != editSentText) editClientId = UUID.randomUUID().toString()
+        editSentText = text
+        savingEdit = true
+        scope.launch {
+            repo.editMessage(messageSeq, text, editClientId).fold(
+                onSuccess = { stopEditing() },
+                // The text stays in the field, so nothing typed is lost.
+                onFailure = { snackbar.show(it.userMessage()) },
+            )
+            savingEdit = false
+        }
+    }
+
     fun sendText() {
         val body = input.trim()
         if (body.isEmpty()) return
+        editingSeq?.let { return saveEdit(it, body) }
         val reply = replyToSeq?.let { targetSeq ->
             messages.firstOrNull { it.seq == targetSeq }?.let(::messageToQuote)
         }
@@ -583,7 +648,10 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         showNewMessages = showNewMessages,
         search = search,
         answeringSeq = answeringSeq,
+        editingSeq = editingSeq,
+        savingEdit = savingEdit,
     )
+    PageBackHandler(enabled = editingSeq != null) { stopEditing() }
     PageBackHandler(enabled = search != null) { searchQuery = null }
 
     ChatContent(
@@ -630,23 +698,17 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
                     searchQuery = ""
                 }
                 ChatMenuAction.LeaveGroup -> askLeave = true
-                ChatMenuAction.ClearChat -> unsupported.show("Clear chat", CLEAR_UNSUPPORTED)
+                ChatMenuAction.ClearChat -> if (messages.isEmpty()) snackbar.show("There are no messages to clear") else askClear = true
                 ChatMenuAction.NewEvent -> navigator.go(Route.NewEvent(invitee = otherId))
-                ChatMenuAction.Mute -> unsupported.show("Notifications", NOTIFICATIONS_UNSUPPORTED)
+                ChatMenuAction.Mute -> muting = true
                 ChatMenuAction.Report -> unsupported.show(
                     "Report messages",
                     "Reports can't be sent from Android yet. To reach Apollo's review team, report this message in the iPhone app.",
                 )
                 ChatMenuAction.Block -> if (room.group != null) {
-                    unsupported.show("Block member", BLOCK_MEMBER_UNSUPPORTED)
+                    pickingMember = true
                 } else {
-                    val isFriend = otherId != null && state?.friends?.any { it.id == otherId } == true
-                    unsupported.show(
-                        "Block",
-                        "Blocking isn't available on Android yet. You can remove this friend now, and block them in the iPhone app.",
-                        altLabel = if (isFriend) "Remove friend" else null,
-                        onAlt = if (isFriend) ({ removeFriendDialog = true }) else null,
-                    )
+                    blocking = otherId?.let { GroupMember(it, otherProfile?.name ?: "this person", "", otherProfile) }
                 }
             }
         },
@@ -688,7 +750,8 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         onRetryPending = { clientId -> retryPendingMessage(clientId) },
         onDeletePending = { clientId -> repo.discardPending(roomId, clientId) },
         onQuoteClick = { messageSeq -> highlightSeq = messageSeq },
-        onClearReply = { replyToSeq = null },
+        onClearReply = { if (editingSeq != null) stopEditing() else replyToSeq = null },
+        onEdit = ::startEditing,
         onLoadEarlier = { loadEarlier() },
         onShowNewMessages = {
             showNewMessages = false
@@ -715,6 +778,24 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
             onDismiss = { askLeave = false },
         )
     }
+    if (muting) NotificationsSheet(room, currentMe, state?.friends.orEmpty(), now, onDismiss = { muting = false })
+    if (askClear) ClearChatDialog(room, roomTitle(room, currentMe, state?.friends.orEmpty()), onDismiss = { askClear = false })
+    if (pickingMember) {
+        BlockMemberSheet(room, currentMe, state?.friends.orEmpty(), onDismiss = { pickingMember = false }) {
+            pickingMember = false
+            blocking = it
+        }
+    }
+    blocking?.let { person ->
+        val direct = room.group == null
+        BlockDialog(
+            userId = person.id,
+            name = person.name,
+            onDismiss = { blocking = null },
+            onBusy = { if (direct) leaving = it },
+            onBlocked = { if (direct) navigator.backToTabs() },
+        )
+    }
     photoDraft?.let { draft ->
         PhotoPreviewSheet(
             draft = draft,
@@ -724,30 +805,6 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
                 photoDraft = null
                 sendPhoto(current, caption, snap)
             },
-        )
-    }
-    if (removeFriendDialog) {
-        val name = otherProfile?.name ?: "this person"
-        ConfirmDialog(
-            title = "Remove friend?",
-            body = "This removes $name from your friends.",
-            confirm = "Remove",
-            onConfirm = {
-                removeFriendDialog = false
-                otherId?.let { id ->
-                    scope.launch {
-                        val result = repo.cancelFriend(id)
-                        if (result.isSuccess) {
-                            val suffix = if (repo.isDemo) " (demo)" else ""
-                            snackbar.show("Removed $name$suffix")
-                        } else {
-                            snackbar.show(result.exceptionOrNull()?.userMessage() ?: "Couldn't remove friend.")
-                        }
-                    }
-                }
-            },
-            onDismiss = { removeFriendDialog = false },
-            destructive = true,
         )
     }
 }
@@ -867,6 +924,7 @@ fun ChatContent(
     onReply: (Message) -> Unit = {},
     onCopy: (Message) -> Unit = {},
     onUnsendRequest: (Message) -> Unit = {},
+    onEdit: (Message) -> Unit = {},
     onConfirmUnsend: (Long) -> Unit = {},
     onDismissUnsend: () -> Unit = {},
     onReport: () -> Unit = {},
@@ -1037,6 +1095,7 @@ fun ChatContent(
                                         onReply = { onReply(message) },
                                         onCopy = { onCopy(message) },
                                         onUnsend = { onUnsendRequest(message) },
+                                        onEdit = if (item.mine && canEdit(message)) ({ onEdit(message) }) else null,
                                         onReport = onReport,
                                     )
                                 }
@@ -1148,6 +1207,8 @@ fun ChatContent(
                     input = ui.input,
                     attachMenuOpen = ui.attachMenuOpen,
                     replyTarget = replyTarget,
+                    editTarget = ui.editingSeq?.let { editing -> messages.firstOrNull { it.seq == editing } },
+                    savingEdit = ui.savingEdit,
                     me = me,
                     friends = friends,
                     room = room,
@@ -1332,25 +1393,25 @@ private val DirectChatMenu = listOf(
         ChatMenuItem(ChatMenuAction.NewEvent, "New event", R.drawable.ic_calendar_add_on),
     ),
     listOf(
-        ChatMenuItem(ChatMenuAction.Mute, "Notifications", R.drawable.ic_notifications, unsupported = true),
+        ChatMenuItem(ChatMenuAction.Mute, "Notifications", R.drawable.ic_notifications),
         ChatMenuItem(ChatMenuAction.Report, "Report", R.drawable.ic_flag, unsupported = true),
     ),
     listOf(
-        ChatMenuItem(ChatMenuAction.ClearChat, "Clear chat", R.drawable.ic_delete, unsupported = true),
-        ChatMenuItem(ChatMenuAction.Block, "Block", R.drawable.ic_block, unsupported = true),
+        ChatMenuItem(ChatMenuAction.ClearChat, "Clear chat", R.drawable.ic_delete, destructive = true),
+        ChatMenuItem(ChatMenuAction.Block, "Block", R.drawable.ic_block, destructive = true),
     ),
 )
 
 private val GroupChatMenu = listOf(
     listOf(
         ChatMenuItem(ChatMenuAction.Search, "Search messages", R.drawable.ic_search),
-        ChatMenuItem(ChatMenuAction.Mute, "Notifications", R.drawable.ic_notifications, unsupported = true),
+        ChatMenuItem(ChatMenuAction.Mute, "Notifications", R.drawable.ic_notifications),
         ChatMenuItem(ChatMenuAction.GroupDetails, "Group details", R.drawable.ic_group),
     ),
     listOf(
-        ChatMenuItem(ChatMenuAction.Block, "Block member", R.drawable.ic_block, unsupported = true),
+        ChatMenuItem(ChatMenuAction.Block, "Block member", R.drawable.ic_block, destructive = true),
         ChatMenuItem(ChatMenuAction.LeaveGroup, "Leave group", R.drawable.ic_logout, destructive = true),
-        ChatMenuItem(ChatMenuAction.ClearChat, "Clear chat", R.drawable.ic_delete, unsupported = true),
+        ChatMenuItem(ChatMenuAction.ClearChat, "Clear chat", R.drawable.ic_delete, destructive = true),
     ),
 )
 
@@ -1503,6 +1564,7 @@ private data class BubbleSpec(
     val reactions: List<MessageReaction> = emptyList(),
     val photoSource: ChatPhotoSource? = null,
     val card: StoryCardUi? = null,
+    val edited: Boolean = false,
 )
 
 private fun bubbleSpecFor(message: Message, reactions: List<MessageReaction>, photoUrl: String? = null): BubbleSpec = BubbleSpec(
@@ -1518,6 +1580,7 @@ private fun bubbleSpecFor(message: Message, reactions: List<MessageReaction>, ph
     unsent = message.unsent == true,
     reply = message.reply,
     reactions = reactions,
+    edited = (message.editCount ?: 0) > 0,
     // A snap is only for the person who opens it, so its photo is never downloaded here.
     photoSource = photoSourceFor(message.image)
         ?: photoUrl?.takeIf { message.image != null && message.snap != true }?.let { ChatPhotoSource.Url(it) },
@@ -1563,6 +1626,7 @@ private fun ChatMessageRow(
     onReply: () -> Unit,
     onCopy: () -> Unit,
     onUnsend: () -> Unit,
+    onEdit: (() -> Unit)?,
     onReport: () -> Unit,
     onAnswerInvitation: (Boolean) -> Unit,
 ) {
@@ -1606,6 +1670,7 @@ private fun ChatMessageRow(
         onReply = onReply,
         onCopy = onCopy,
         onUnsend = onUnsend,
+        onEdit = onEdit,
         onReport = onReport,
         onDelete = null,
         onAnswerInvitation = onAnswerInvitation,
@@ -1691,6 +1756,7 @@ private fun ChatBubbleLayout(
     onReport: () -> Unit,
     onRetry: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    onEdit: (() -> Unit)? = null,
     onAnswerInvitation: (Boolean) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1787,6 +1853,7 @@ private fun ChatBubbleLayout(
                                         )
                                         add(CustomAccessibilityAction("Reply") { onReply(); true })
                                         add(CustomAccessibilityAction("Copy") { onCopy(); true })
+                                        if (onEdit != null) add(CustomAccessibilityAction("Edit") { onEdit(); true })
                                         if (mine) add(CustomAccessibilityAction("Unsend") { onUnsend(); true })
                                     }
                                 }
@@ -1828,6 +1895,7 @@ private fun ChatBubbleLayout(
                         onReply = onReply,
                         onCopy = onCopy,
                         onUnsend = onUnsend,
+                        onEdit = onEdit,
                         onReport = onReport,
                     )
                 } else if (status != null) {
@@ -1870,6 +1938,7 @@ private fun bubbleDescription(
         if (kind != null) mediaTileLabel(kind, spec.voiceDuration, spec.videoDuration, spec.expired, spec.snap) else null
     }
     if (body != null) parts.add(body)
+    if (spec.edited) parts.add("edited")
     spec.reactions.forEach { reaction ->
         parts.add("${reaction.count} ${reaction.emoji}")
     }
@@ -1930,6 +1999,7 @@ private fun BubbleContent(
                 Spacer(Modifier.height(10.dp))
                 Text(text = note, style = MaterialTheme.typography.bodyLarge, color = contentColor)
             }
+            if (spec.edited) EditedLabel(contentColor)
             return@Column
         }
         val mediaKind = mediaKindFor(
@@ -1956,7 +2026,13 @@ private fun BubbleContent(
                 color = contentColor,
             )
         }
+        if (spec.edited) EditedLabel(contentColor)
     }
+}
+
+@Composable
+private fun EditedLabel(contentColor: Color) {
+    Text("Edited", style = MaterialTheme.typography.labelSmall, color = contentColor.copy(alpha = 0.78f))
 }
 
 @Composable
@@ -2151,6 +2227,7 @@ private fun MessageActionMenu(
     onReply: () -> Unit,
     onCopy: () -> Unit,
     onUnsend: () -> Unit,
+    onEdit: (() -> Unit)?,
     onReport: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -2164,7 +2241,7 @@ private fun MessageActionMenu(
         leadingIconColor = scheme.error,
         trailingIconColor = scheme.error,
     )
-    val count = if (mine) 4 else 3
+    val count = 3 + (if (mine) 1 else 0) + (if (onEdit != null) 1 else 0)
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = scheme.surfaceContainerHighest,
@@ -2186,6 +2263,15 @@ private fun MessageActionMenu(
                 leadingIcon = { Icon(painterResource(R.drawable.ic_content_copy), contentDescription = null) },
             )
             index++
+            if (onEdit != null) {
+                DropdownMenuItem(
+                    onClick = onEdit,
+                    text = { Text("Edit") },
+                    shape = MenuDefaults.itemShape(index, count).shape,
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_edit), contentDescription = null) },
+                )
+                index++
+            }
             if (mine) {
                 DropdownMenuItem(
                     onClick = onUnsend,
@@ -2266,6 +2352,8 @@ private fun ChatComposer(
     input: String,
     attachMenuOpen: Boolean,
     replyTarget: Message?,
+    editTarget: Message?,
+    savingEdit: Boolean,
     me: UserProfile,
     friends: List<UserProfile>,
     room: Room,
@@ -2285,6 +2373,11 @@ private fun ChatComposer(
         label = "attachRotation",
     )
     val motion = MaterialTheme.motionScheme
+    // Text put here from outside, such as a message to edit, is followed by the cursor.
+    var field by remember { mutableStateOf(TextFieldValue(input, TextRange(input.length))) }
+    if (field.text != input) field = TextFieldValue(input, TextRange(input.length))
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(editTarget?.seq) { if (editTarget != null) focus.requestFocus() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2292,8 +2385,8 @@ private fun ChatComposer(
             .navigationBarsPadding()
             .padding(horizontal = 8.dp, vertical = 8.dp),
     ) {
-        if (replyTarget != null) {
-            val sender = resolveFullName(replyTarget.sender, me, friends, room)
+        val quoted = editTarget ?: replyTarget
+        if (quoted != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2305,14 +2398,14 @@ private fun ChatComposer(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Replying to $sender",
+                        text = if (editTarget != null) "Editing message" else "Replying to ${resolveFullName(quoted.sender, me, friends, room)}",
                         style = MaterialTheme.typography.labelMediumEmphasized,
                         color = scheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = quotePreview(messageToQuote(replyTarget)),
+                        text = quotePreview(messageToQuote(quoted)),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
@@ -2322,7 +2415,7 @@ private fun ChatComposer(
                 IconButton(shapes = IconButtonDefaults.shapes(), onClick = onClearReply) {
                     Icon(
                         painter = painterResource(R.drawable.ic_close),
-                        contentDescription = "Cancel reply",
+                        contentDescription = if (editTarget != null) "Cancel editing" else "Cancel reply",
                     )
                 }
             }
@@ -2334,6 +2427,7 @@ private fun ChatComposer(
             Box {
                 FilledIconButton(
                     onClick = { onAttachMenuOpenChange(!attachMenuOpen) },
+                    enabled = editTarget == null,
                     shapes = IconButtonDefaults.shapes(),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = scheme.primaryContainer,
@@ -2360,11 +2454,16 @@ private fun ChatComposer(
             }
             Spacer(Modifier.width(8.dp))
             TextField(
-                value = input,
-                onValueChange = onInputChange,
+                value = field,
+                onValueChange = {
+                    field = it
+                    if (it.text != input) onInputChange(it.text)
+                },
+                enabled = !savingEdit,
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp),
+                    .heightIn(min = 48.dp)
+                    .focusRequester(focus),
                 placeholder = {
                     Text(
                         text = "Message",
@@ -2400,6 +2499,7 @@ private fun ChatComposer(
                         } else {
                             FilledIconButton(
                                 onClick = onSend,
+                                enabled = !savingEdit,
                                 shapes = IconButtonDefaults.shapes(),
                                 colors = IconButtonDefaults.filledIconButtonColors(
                                     containerColor = scheme.primaryContainer,
@@ -2407,8 +2507,8 @@ private fun ChatComposer(
                                 ),
                             ) {
                                 Icon(
-                                    painter = painterResource(R.drawable.ic_arrow_upward),
-                                    contentDescription = "Send",
+                                    painter = painterResource(if (editTarget != null) R.drawable.ic_check else R.drawable.ic_arrow_upward),
+                                    contentDescription = if (editTarget != null) "Save" else "Send",
                                 )
                             }
                         }

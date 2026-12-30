@@ -2,9 +2,7 @@ package dev.blahaj.apollo.ui.stories
 
 import androidx.compose.ui.unit.dp
 import dev.blahaj.apollo.client.ApolloTime
-import dev.blahaj.apollo.client.MessageQuote
 import dev.blahaj.apollo.client.StoryPollReadResult
-import dev.blahaj.apollo.client.UserMention
 import dev.blahaj.apollo.client.Story
 import dev.blahaj.apollo.client.StoryPoll
 import dev.blahaj.apollo.data.ApolloRepository
@@ -180,16 +178,8 @@ class StoryViewerLogicTest {
             return Result.success("room-reply-$createCalls")
         }
 
-        override suspend fun sendMessage(
-            roomId: String,
-            text: String?,
-            photoJpeg: ByteArray?,
-            snap: Boolean?,
-            gifId: String?,
-            reply: MessageQuote?,
-            mentions: List<UserMention>?,
-            clientId: String,
-        ): Result<Long?> {
+        override suspend fun replyToStory(roomId: String, storyId: String, text: String, clientId: String): Result<Long?> {
+            assertEquals("s1", storyId)
             sentRooms += roomId
             sentTexts += text
             sentClientIds += clientId
@@ -201,26 +191,26 @@ class StoryViewerLogicTest {
     fun replyRetryReusesClientIdAndRoomAndChangesOnlyWithText() = runTest {
         val repo = ReplyRepo(repo())
         val draft = StoryReplyDraft()
-        assertTrue(sendStoryReply(repo, draft, "user-mina", "hi").isFailure)
+        assertTrue(sendStoryReply(repo, draft, "user-mina", "s1", "hi").isFailure)
         assertEquals(1, repo.createCalls)
         val firstId = repo.sentClientIds.single()
-        assertEquals("Replying to your story: hi", repo.sentTexts.single())
+        assertEquals("hi", repo.sentTexts.single())
 
-        assertTrue(sendStoryReply(repo, draft, "user-mina", "hi").isFailure)
+        assertTrue(sendStoryReply(repo, draft, "user-mina", "s1", "hi").isFailure)
         assertEquals(1, repo.createCalls)
         assertEquals(firstId, repo.sentClientIds[1])
         assertEquals("room-reply-1", repo.sentRooms[1])
 
-        assertTrue(sendStoryReply(repo, draft, "user-mina", "hello").isFailure)
+        assertTrue(sendStoryReply(repo, draft, "user-mina", "s1", "hello").isFailure)
         assertEquals(1, repo.createCalls)
         assertNotEquals(firstId, repo.sentClientIds[2])
 
         repo.failSend = false
-        assertTrue(sendStoryReply(repo, draft, "user-mina", "hello").isSuccess)
+        assertTrue(sendStoryReply(repo, draft, "user-mina", "s1", "hello").isSuccess)
         assertEquals(repo.sentClientIds[2], repo.sentClientIds[3])
         assertEquals(1, repo.createCalls)
 
-        assertTrue(sendStoryReply(repo, draft, "user-mina", "hello").isSuccess)
+        assertTrue(sendStoryReply(repo, draft, "user-mina", "s1", "hello").isSuccess)
         assertNotEquals(repo.sentClientIds[3], repo.sentClientIds[4])
         assertEquals(1, repo.createCalls)
     }

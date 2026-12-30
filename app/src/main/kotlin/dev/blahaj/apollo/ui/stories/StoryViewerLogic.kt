@@ -154,13 +154,13 @@ suspend fun sendStoryReply(
     repo: ApolloRepository,
     draft: StoryReplyDraft,
     authorId: String,
+    storyId: String,
     text: String,
 ): Result<String> {
-    val body = "Replying to your story: $text"
-    val clientId = draft.clientIdFor(body)
+    val clientId = draft.clientIdFor(text)
     val roomId = draft.roomId ?: repo.createRoom(listOf(authorId)).getOrElse { return Result.failure(it) }
     draft.roomId = roomId
-    val result = repo.sendMessage(roomId, text = body, clientId = clientId)
+    val result = repo.replyToStory(roomId, storyId, text, clientId)
     return result.fold(
         onSuccess = {
             draft.markSent()

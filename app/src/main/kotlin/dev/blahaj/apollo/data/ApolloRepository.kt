@@ -100,6 +100,22 @@ interface ApolloRepository {
     suspend fun reactMessage(seq: Long, reaction: String): Result<List<MessageReaction>>
     suspend fun unsendMessage(seq: Long): Result<Unit>
 
+    /** Pass the same [clientId] to try the same edit again. */
+    suspend fun editMessage(seq: Long, text: String, clientId: String = UUID.randomUUID().toString()): Result<Unit>
+
+    /** Shows or hides that I'm typing, unless that is turned off in Settings. */
+    fun setTyping(roomId: String, active: Boolean) {}
+
+    suspend fun setChatPinned(roomId: String, pinned: Boolean): Result<Unit>
+
+    /** [until] is `MUTED_FOREVER`, 0 for not muted, or the Unix time in seconds when the mute ends. */
+    suspend fun setChatMuted(roomId: String, until: Long): Result<Unit>
+    suspend fun setChatUnread(roomId: String, unread: Boolean): Result<Unit>
+
+    /** Removes the messages so far, for me only. */
+    suspend fun clearChat(roomId: String): Result<Unit>
+    suspend fun setBlocked(userId: String, blocked: Boolean): Result<Unit>
+
     suspend fun setProfile(
         name: String? = null,
         username: String? = null,
@@ -156,6 +172,13 @@ interface ApolloRepository {
 
     /** Puts a story I was invited to on my profile, or takes it off. */
     suspend fun showStoryOnProfile(storyId: String, show: Boolean): Result<Unit>
+    suspend fun replyToStory(roomId: String, storyId: String, text: String, clientId: String): Result<Long?>
+
+    /** A story that isn't in the synced list; [messageSeq] is the chat message whose card shows it. */
+    suspend fun getStory(storyId: String, messageSeq: Long? = null): Result<Story>
+
+    /** Counts me as a viewer of someone else's story. */
+    fun markStoryViewed(storyId: String) {}
     suspend fun getStoryViewers(storyId: String): Result<List<StoryViewer>>
     suspend fun getStoryMedia(storyId: String, thumbnailOnly: Boolean = false): Result<StoryMedia>
 

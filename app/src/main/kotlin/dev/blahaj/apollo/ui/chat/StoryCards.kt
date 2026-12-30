@@ -73,11 +73,12 @@ fun invitationOffer(card: StoryCard, mine: Boolean, now: Long): Boolean? = when 
     else -> card.status != CARD_LISTED
 }
 
-/** The story behind a card: usually already here, otherwise from the profile of its [owner]. */
-suspend fun findCardStory(repo: ApolloRepository, card: StoryCard, owner: String): Story? {
+/** The story behind a card in message [seq]: usually already here, otherwise from the server, or from the profile of its [owner]. */
+suspend fun findCardStory(repo: ApolloRepository, card: StoryCard, owner: String, seq: Long? = null): Story? {
     val id = card.id ?: return null
     fun List<Story>.match() = firstOrNull { it.id.equals(id, ignoreCase = true) }
     return repo.state.value?.stories.orEmpty().match()
+        ?: repo.getStory(id, seq).getOrNull()
         ?: repo.getProfile(owner).getOrNull()?.let { (it.stories + it.pins).match() }
 }
 

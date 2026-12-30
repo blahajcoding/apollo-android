@@ -37,7 +37,6 @@ import dev.blahaj.apollo.data.ApolloRepository
 import dev.blahaj.apollo.data.PendingMessage
 import dev.blahaj.apollo.data.SyncStatus
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 
 object FakeData {
     val me = UserProfile(
@@ -159,6 +158,23 @@ class FakeApolloRepository(
         Result.success(emptyList())
 
     override suspend fun unsendMessage(seq: Long): Result<Unit> = Result.success(Unit)
+
+    override suspend fun editMessage(seq: Long, text: String, clientId: String): Result<Unit> = Result.success(Unit)
+
+    override suspend fun setChatPinned(roomId: String, pinned: Boolean): Result<Unit> = Result.success(Unit)
+
+    override suspend fun setChatMuted(roomId: String, until: Long): Result<Unit> = Result.success(Unit)
+
+    override suspend fun setChatUnread(roomId: String, unread: Boolean): Result<Unit> = Result.success(Unit)
+
+    override suspend fun clearChat(roomId: String): Result<Unit> = Result.success(Unit)
+
+    override suspend fun setBlocked(userId: String, blocked: Boolean): Result<Unit> = Result.success(Unit)
+
+    override suspend fun replyToStory(roomId: String, storyId: String, text: String, clientId: String): Result<Long?> = Result.success(1L)
+
+    override suspend fun getStory(storyId: String, messageSeq: Long?): Result<Story> =
+        Result.failure(NoSuchElementException("This story is no longer available."))
 
     override suspend fun setProfile(
         name: String?,

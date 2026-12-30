@@ -1,7 +1,6 @@
 package dev.blahaj.apollo.ui.settings
 
 const val MARKETING_BODY = "This can't be changed on Android yet. Change it in the iPhone app."
-const val UNBLOCK_BODY = "Unblocking isn't available on Android yet. You can unblock someone in the iPhone app."
 const val FEEDBACK_BODY = "Beta feedback goes through TestFlight on iPhone."
 const val DELETE_ACCOUNT_BODY = "Delete your account in the iPhone app."
 const val SIGN_OUT_BODY =

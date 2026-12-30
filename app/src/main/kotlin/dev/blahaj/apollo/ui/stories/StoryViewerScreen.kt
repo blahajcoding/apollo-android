@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -61,7 +60,6 @@ import dev.blahaj.apollo.ui.LocalUnsupported
 import dev.blahaj.apollo.ui.components.ApolloSheet
 import dev.blahaj.apollo.ui.components.ButtonLoading
 import dev.blahaj.apollo.ui.components.CenterLoading
-import dev.blahaj.apollo.ui.components.ConfirmDialog
 import dev.blahaj.apollo.ui.components.LabeledField
 import dev.blahaj.apollo.ui.components.MediaIconButton
 import dev.blahaj.apollo.ui.nav.Route
@@ -205,6 +203,10 @@ internal fun StoryViewerScreenInternal(
         StoryMediaUi.Loading, StoryMediaUi.Error -> false
     }
 
+    LaunchedEffect(story.id, mediaReady, isOwn) {
+        if (mediaReady && !isOwn && meId != null && !story.viewed) repo.markStoryViewed(story.id)
+    }
+
     var pollState by remember(story.id) { mutableStateOf(story.poll?.toUi()) }
     LaunchedEffect(story.id, story.poll) {
         val raw = story.poll
@@ -329,7 +331,7 @@ internal fun StoryViewerScreenInternal(
         if (text.isEmpty() || sendingReply) return
         sendingReply = true
         scope.launch {
-            sendStoryReply(repo, replyDraft, currentAuthorId, text).fold(
+            sendStoryReply(repo, replyDraft, currentAuthorId, story.id, text).fold(
                 onSuccess = { roomId ->
                     sendingReply = false
                     showReply = false

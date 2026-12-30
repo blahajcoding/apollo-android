@@ -96,6 +96,8 @@ data class Message(
     val needsDelivery: Boolean? = null,
     val needsRead: Boolean? = null,
     val unsent: Boolean? = null,
+    /** How often it was edited, which is also what an edit has to name as the version it replaces. Absent when never edited. */
+    @Serializable(with = TolerantLongOrNullSerializer::class) val editCount: Long? = null,
     val reply: MessageQuote? = null,
 )
 
@@ -173,6 +175,9 @@ data class Going(
     val me: Boolean? = null,
 )
 
+/** Muted until turned back on. */
+const val MUTED_FOREVER = -1L
+
 @Serializable
 data class Room(
     val id: String,
@@ -184,7 +189,12 @@ data class Room(
     val pastGroup: Boolean? = null,
     val group: GroupDetails? = null,
     @Serializable(with = LenientStrings::class) val typing: List<String> = emptyList(),
-    val reminder: JsonElement? = null,
+    /** Set while I marked the chat as unread myself; reading it has to name this. */
+    @Serializable(with = TolerantStringOrNullSerializer::class) val reminder: String? = null,
+    /** Present while the chat is pinned. */
+    @Serializable(with = TolerantLongOrNullSerializer::class) val pinPriority: Long? = null,
+    /** [MUTED_FOREVER], or when the mute ends in Unix seconds. Absent when not muted. */
+    @Serializable(with = TolerantLongOrNullSerializer::class) val mutedUntil: Long? = null,
     @Serializable(with = TolerantLongOrNullSerializer::class) val revision: Long? = null,
     val pulse: JsonElement? = null,
     val hasEarlier: Boolean? = null,
@@ -353,6 +363,12 @@ data class AppState(
     val publicGroups: Boolean? = null,
     val chatActivity: ChatActivity? = null,
     val messageControls: Boolean? = null,
+    val messageEditing: Boolean? = null,
+    val chatPins: Boolean? = null,
+    val conversationSettings: Boolean? = null,
+    val collaborationInvites: Boolean? = null,
+    val storyReshares: Boolean? = null,
+    val accountVerified: Boolean? = null,
     val lastAttended: JsonElement? = null,
     val musicEnabled: Boolean? = null,
 )

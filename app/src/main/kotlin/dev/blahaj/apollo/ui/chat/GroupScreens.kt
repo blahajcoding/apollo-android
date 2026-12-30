@@ -68,7 +68,6 @@ import dev.blahaj.apollo.data.userMessage
 import dev.blahaj.apollo.ui.LocalNavigator
 import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.LocalSnackbar
-import dev.blahaj.apollo.ui.LocalUnsupported
 import dev.blahaj.apollo.ui.components.ApolloTopBar
 import dev.blahaj.apollo.ui.components.Avatar
 import dev.blahaj.apollo.ui.components.ButtonLoading
@@ -81,8 +80,8 @@ import dev.blahaj.apollo.ui.components.RoomAvatar
 import dev.blahaj.apollo.ui.components.SectionHeader
 import dev.blahaj.apollo.ui.components.SegIcon
 import dev.blahaj.apollo.ui.components.SegItem
-import dev.blahaj.apollo.ui.components.UnsupportedIcon
 import dev.blahaj.apollo.ui.events.FriendPickerSheet
+import dev.blahaj.apollo.ui.home.rememberNow
 import dev.blahaj.apollo.ui.nav.PageBackHandler
 import dev.blahaj.apollo.ui.nav.Route
 import dev.blahaj.apollo.ui.profile.ImageProcessing
@@ -90,9 +89,6 @@ import dev.blahaj.apollo.ui.profile.PhotoCache
 import dev.blahaj.apollo.ui.stories.peopleNames
 import java.util.UUID
 import kotlinx.coroutines.launch
-
-const val NOTIFICATIONS_UNSUPPORTED =
-    "Apollo for Android can't show notifications yet, so there is nothing to mute here. To mute this chat elsewhere, use the iPhone app."
 
 data class GroupMember(val id: String, val name: String, val detail: String, val profile: UserProfile?)
 
@@ -125,7 +121,7 @@ fun LeaveGroupDialog(room: Room, title: String, onLeaving: (Boolean) -> Unit, on
             if (!busy) {
                 busy = true
                 onLeaving(true)
-                scope.launch {
+                scope.launchToTheEnd {
                     repo.leaveGroup(room.id).fold(
                         onSuccess = {
                             navigator.backToTabs()
@@ -169,7 +165,6 @@ fun GroupDetailsScreen(roomId: String) {
     val repo = LocalRepo.current
     val navigator = LocalNavigator.current
     val snackbar = LocalSnackbar.current
-    val unsupported = LocalUnsupported.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val me by repo.me.collectAsStateWithLifecycle()
@@ -180,6 +175,8 @@ fun GroupDetailsScreen(roomId: String) {
     var askPublic by remember { mutableStateOf(false) }
     var askReset by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
+    var muting by remember { mutableStateOf(false) }
+    val now = rememberNow()
     // The switch moves at once; the group's own value follows with the next sync.
     var shownPublic by remember { mutableStateOf<Boolean?>(null) }
 
@@ -211,6 +208,7 @@ fun GroupDetailsScreen(roomId: String) {
         me = currentMe,
         friends = friends,
         isDemo = repo.isDemo,
+        now = now,
         isPublic = shownPublic ?: (room.group?.isPublic == true),
         busy = busy,
         onBack = { navigator.back() },
@@ -234,7 +232,7 @@ fun GroupDetailsScreen(roomId: String) {
         },
         onResetLink = { askReset = true },
         onAdd = { adding = true },
-        onNotifications = { unsupported.show("Notifications", NOTIFICATIONS_UNSUPPORTED) },
+        onNotifications = { muting = true },
         onMember = { id -> navigator.go(Route.Profile(id)) },
         onLeave = { askLeave = true },
     )
@@ -264,6 +262,7 @@ fun GroupDetailsScreen(roomId: String) {
             destructive = true,
         )
     }
+    if (muting) NotificationsSheet(room, currentMe, friends, now, onDismiss = { muting = false })
     if (askLeave) LeaveGroupDialog(room, title, onLeaving = { leaving = it }, onDismiss = { askLeave = false })
     if (adding) {
         val inGroup = room.members.mapTo(HashSet()) { it.id }
@@ -307,6 +306,7 @@ fun GroupDetailsContent(
     room: Room,
     me: UserProfile,
     friends: List<UserProfile>,
+    now: Long = 0,
     isPublic: Boolean = room.group?.isPublic == true,
     isDemo: Boolean = false,
     busy: Boolean = false,
@@ -396,8 +396,9 @@ fun GroupDetailsContent(
                         index = index,
                         count = count,
                         title = "Notifications",
-                        leading = { SegIcon(R.drawable.ic_notifications) },
-                        trailing = { UnsupportedIcon() },
+                        supporting = muteStatus(room, now).takeIf { room.isMuted(now) },
+                        leading = { SegIcon(if (room.isMuted(now)) R.drawable.ic_notifications_off else R.drawable.ic_notifications) },
+                        trailing = { Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null) },
                         onClick = onNotifications,
                     )
                 }

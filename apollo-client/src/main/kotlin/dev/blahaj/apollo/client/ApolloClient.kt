@@ -629,9 +629,9 @@ class ApolloClient(
         return runCatching { decodeTolerant(ApiReply.serializer(), reply) }.getOrNull()
     }
 
-    private fun groupPath(roomId: String, action: String): String {
-        require(roomId.isNotBlank() && roomId != "." && roomId != "..") { "A group needs a valid id." }
-        return "/rooms/${encodeUriComponent(roomId.lowercase())}/$action"
+    private fun roomPath(roomId: String, action: String? = null): String {
+        require(roomId.isNotBlank() && roomId != "." && roomId != "..") { "A chat needs a valid id." }
+        return "/rooms/${encodeUriComponent(roomId.lowercase())}" + if (action != null) "/$action" else ""
     }
 
     private fun inviteCode(linkOrCode: String): JsonObject {
@@ -654,7 +654,7 @@ class ApolloClient(
 
     /** Only open groups have a link. */
     suspend fun getGroupInvite(roomId: String): GroupInvite {
-        val path = groupPath(roomId, "invite")
+        val path = roomPath(roomId, "invite")
         val res = transport.requestJson("GET", path)
         return try {
             val invite = decodeTolerant(GroupInvite.serializer(), parseElement(res.body) as JsonObject)
@@ -666,7 +666,7 @@ class ApolloClient(
 
     /** Only the creator can do this. [revision] is the group's current one, so nobody overwrites a change they haven't seen. */
     suspend fun setGroupAccess(roomId: String, access: GroupAccess, revision: Long) {
-        postAndCheck(groupPath(roomId, "access"), buildJsonObject {
+        postAndCheck(roomPath(roomId, "access"), buildJsonObject {
             put("mode", access.wire)
             put("revision", revision)
         })
@@ -682,7 +682,7 @@ class ApolloClient(
     ) {
         require(name == null || name.length <= GROUP_NAME_MAX) { "Use $GROUP_NAME_MAX characters or fewer." }
         require(photoJpeg == null || !removePhoto) { "Choose a new photo or remove it, not both." }
-        postAndCheck(groupPath(roomId, "details"), buildJsonObject {
+        postAndCheck(roomPath(roomId, "details"), buildJsonObject {
             put("revision", revision)
             name?.let { put("name", it) }
             photoJpeg?.let { put("photo", Base64.getEncoder().encodeToString(it)) }
@@ -693,15 +693,111 @@ class ApolloClient(
     /** Works in open groups only, one friend at a time. */
     suspend fun addToGroup(roomId: String, friendId: String) {
         require(friendId.isNotBlank()) { "Choose a friend." }
-        postAndCheck(groupPath(roomId, "add"), buildJsonObject { put("friend", friendId.lowercase()) })
+        postAndCheck(roomPath(roomId, "add"), buildJsonObject { put("friend", friendId.lowercase()) })
     }
 
     suspend fun leaveGroup(roomId: String) {
-        postAndCheck(groupPath(roomId, "leave"), buildJsonObject { })
+        postAndCheck(roomPath(roomId, "leave"), buildJsonObject { })
     }
 
     fun groupPhotoUrl(roomId: String, picture: String): String =
-        "${baseUrl.removeSuffix("/")}${groupPath(roomId, "photo")}?v=${encodeUriComponent(picture)}"
+        "${baseUrl.removeSuffix("/")}${roomPath(roomId, "photo")}?v=${encodeUriComponent(picture)}"
+
+    suspend fun setChatPinned(roomId: String, pinned: Boolean) {
+        postAndCheck(roomPath(roomId, "pin"), buildJsonObject { put("pinned", pinned) })
+    }
+
+    /** [until] is [MUTED_FOREVER], 0 to turn notifications back on, or the Unix time in seconds when the mute ends. */
+    suspend fun setChatMuted(roomId: String, until: Long) {
+        require(until >= MUTED_FOREVER) { "Choose how long to mute this chat." }
+        postAndCheck(roomPath(roomId, "notifications"), buildJsonObject { put("until", until) })
+    }
+
+    /** [through] is a message still in the chat. Returns the mark, which the chat then carries as [Room.reminder]. */
+    suspend fun markChatUnread(roomId: String, through: Long): String {
+        val marker = UUID.randomUUID().toString().uppercase()
+        postAndCheck(roomPath(roomId, "unread"), buildJsonObject {
+            put("through", through)
+            put("marker", marker)
+        })
+        return marker
+    }
+
+    /** Without the chat's [reminder], a mark I set myself stays. Not a read receipt. */
+    suspend fun markChatRead(roomId: String, through: Long, reminder: String? = null) {
+        postAndCheck(roomPath(roomId), buildJsonObject {
+            put("action", "read")
+            put("through", through)
+            reminder?.takeIf { it.isNotEmpty() }?.let { put("reminder", it) }
+        })
+    }
+
+    /** Clears messages up to [through] for me only. There is no way back. */
+    suspend fun clearChat(roomId: String, through: Long) {
+        postAndCheck(roomPath(roomId), buildJsonObject {
+            put("action", "clear")
+            put("through", through)
+        })
+    }
+
+    /** Blocking also ends the friendship and hides shared chats and stories. */
+    suspend fun setBlocked(userId: String, blocked: Boolean) {
+        require(userId.isNotBlank()) { "Choose a person." }
+        postAndCheck("/blocks", buildJsonObject {
+            put("user", userId.lowercase())
+            put("blocked", blocked)
+        })
+    }
+
+    /** The reply arrives in the chat with a card of kind "reply". */
+    suspend fun replyToStory(roomId: String, storyId: String, text: String, clientId: String = UUID.randomUUID().toString()): Long? {
+        requireValidStoryId(storyId, "replyToStory")
+        require(text.isNotBlank()) { "Enter a reply." }
+        return postAndCheck(roomPath(roomId, "story"), buildJsonObject {
+            put("text", text)
+            put("clientID", clientId)
+            put("storyReply", storyId.lowercase())
+            put("requestReceipts", true)
+            put("autoRead", false)
+        })?.seq
+    }
+
+    /** [revision] is the message's [Message.editCount]. Returns the new one. Reuse [clientId] to try the same edit again. */
+    suspend fun editMessage(seq: Long, text: String, revision: Long, clientId: String = UUID.randomUUID().toString()): Long {
+        require(text.isNotBlank()) { "A message can't be empty." }
+        return postAndCheck("/messages/$seq/edit", buildJsonObject {
+            put("clientID", clientId)
+            put("revision", revision)
+            put("text", text)
+        })?.revision ?: (revision + 1)
+    }
+
+    /** Starting and stopping share a [nonce]. [after] is the newest message seen. */
+    suspend fun setTyping(roomId: String, active: Boolean, nonce: String, after: Long? = null) {
+        postAndCheck(roomPath(roomId, "typing"), buildJsonObject {
+            put("active", active)
+            put("nonce", nonce)
+            if (active && after != null) put("after", after)
+        })
+    }
+
+    /** A story by itself. [message] is the chat message whose card points at it. */
+    suspend fun getStoryDetail(storyId: String, message: Long? = null): Story {
+        requireValidStoryId(storyId, "getStoryDetail")
+        val path = "/stories/${encodeUriComponent(storyId.lowercase())}/detail"
+        val res = transport.requestJson("POST", path, body = buildJsonObject { message?.let { put("message", it) } })
+        return try {
+            decodeTolerant(StorySerializer, (parseElement(res.body) as JsonObject).getValue("story"))
+        } catch (e: Exception) {
+            throw IllegalStateException("POST $path returned an invalid payload.", e)
+        }
+    }
+
+    /** Tells the author I saw it. Returns the new number of views. */
+    suspend fun markStoryViewed(storyId: String): Int? {
+        requireValidStoryId(storyId, "markStoryViewed")
+        return postAndCheck("/stories/${encodeUriComponent(storyId.lowercase())}/view", buildJsonObject { })?.viewCount
+    }
 
     suspend fun listEvents(forceRefresh: Boolean = false): List<MeetupEvent> =
         ensureState(forceRefresh = forceRefresh).events

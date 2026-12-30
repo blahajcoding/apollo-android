@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -53,7 +52,6 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,7 +62,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -78,8 +75,6 @@ import dev.blahaj.apollo.client.Note
 import dev.blahaj.apollo.client.Room
 import dev.blahaj.apollo.client.Story
 import dev.blahaj.apollo.client.UserProfile
-import dev.blahaj.apollo.data.ApolloRepository
-import dev.blahaj.apollo.data.ChatMarks
 import dev.blahaj.apollo.data.StoryFilter
 import dev.blahaj.apollo.data.StorySort
 import dev.blahaj.apollo.data.SyncStatus
@@ -97,8 +92,9 @@ import dev.blahaj.apollo.ui.components.SegItem
 import dev.blahaj.apollo.ui.components.UnreadDot
 import dev.blahaj.apollo.ui.components.SkeletonRows
 import dev.blahaj.apollo.ui.components.StoryRingTile
-import dev.blahaj.apollo.ui.chat.CLEAR_UNSUPPORTED
-import dev.blahaj.apollo.ui.chat.NOTIFICATIONS_UNSUPPORTED
+import dev.blahaj.apollo.ui.chat.BlockDialog
+import dev.blahaj.apollo.ui.chat.ClearChatDialog
+import dev.blahaj.apollo.ui.chat.NotificationsSheet
 import dev.blahaj.apollo.ui.events.ApolloMenuItem
 import dev.blahaj.apollo.ui.events.ApolloMenuPopup
 import dev.blahaj.apollo.ui.nav.Route
@@ -106,7 +102,6 @@ import dev.blahaj.apollo.ui.nav.zoomOrigin
 import dev.blahaj.apollo.ui.notes.NoteComposerController
 import dev.blahaj.apollo.ui.notes.NoteNewSheet
 import dev.blahaj.apollo.ui.notes.NoteViewSheet
-import dev.blahaj.apollo.ui.settings.LocalSettingsStore
 import dev.blahaj.apollo.ui.stories.OwnStoryMenuHost
 import dev.blahaj.apollo.ui.theme.Space
 import dev.blahaj.apollo.ui.theme.WordmarkStyle
@@ -131,8 +126,8 @@ fun HomeScreen(listState: LazyListState = rememberLazyListState()) {
     var filter by rememberSaveable { mutableStateOf(StoryFilter.All) }
     var sort by rememberSaveable { mutableStateOf(StorySort.Recent) }
     var filterMenuOpen by rememberSaveable { mutableStateOf(false) }
-    val settings = LocalSettingsStore.current
-    val marks = settings?.chatMarks?.collectAsStateWithLifecycle()?.value ?: ChatMarks()
+    // What was chosen from a chat's menu, with the row as it was then.
+    var chatAction by remember { mutableStateOf<Pair<ChatRowAction, HomeRow>?>(null) }
     var storyMenuOpen by remember { mutableStateOf(false) }
     // Kept while its dialogs are open, also when a sync reorders or drops the story.
     var menuStory by remember { mutableStateOf<Story?>(null) }
@@ -229,20 +224,18 @@ fun HomeScreen(listState: LazyListState = rememberLazyListState()) {
                 )
             }
         },
-        marks = marks,
         onChatMenu = { action, row ->
             val room = row.room
             when (action) {
                 ChatRowAction.ViewProfile -> row.profile?.let { navigator.go(Route.Profile(it.id)) }
                 ChatRowAction.GroupDetails -> room?.let { navigator.go(Route.GroupDetails(it.id)) }
-                ChatRowAction.Pin -> room?.let { scope.launch { settings?.setChatPinned(it.id, !row.pinned) } }
-                ChatRowAction.MarkUnread -> room?.let { scope.launch { settings?.setChatUnread(it.id, !row.markedUnread) } }
-                ChatRowAction.Notifications -> unsupported.show("Notifications", NOTIFICATIONS_UNSUPPORTED)
-                ChatRowAction.ClearChat -> unsupported.show("Clear chat", CLEAR_UNSUPPORTED)
-                ChatRowAction.Block -> unsupported.show(
-                    "Block",
-                    "Blocking isn't available on Android yet. You can block ${row.title} in the iPhone app.",
-                )
+                ChatRowAction.Pin -> room?.let {
+                    scope.launch { repo.setChatPinned(it.id, !row.pinned).onFailure { error -> snackbar.show(error.userMessage()) } }
+                }
+                ChatRowAction.MarkUnread -> room?.let {
+                    scope.launch { repo.setChatUnread(it.id, !row.unread).onFailure { error -> snackbar.show(error.userMessage()) } }
+                }
+                ChatRowAction.Notifications, ChatRowAction.ClearChat, ChatRowAction.Block -> chatAction = action to row
             }
         },
         onOwnStoryLongPress = { story ->
@@ -265,6 +258,16 @@ fun HomeScreen(listState: LazyListState = rememberLazyListState()) {
         onRetry = refresh,
     )
 
+    chatAction?.let { (action, row) ->
+        val done = { chatAction = null }
+        val room = state?.rooms?.firstOrNull { it.id == row.room?.id }
+        when (action) {
+            ChatRowAction.Notifications -> room?.let { NotificationsSheet(it, me, state?.friends.orEmpty(), now, onDismiss = done) }
+            ChatRowAction.ClearChat -> room?.let { ClearChatDialog(it, row.title, onDismiss = done) }
+            ChatRowAction.Block -> row.profile?.let { BlockDialog(it.id, it.name, onDismiss = done) }
+            else -> Unit
+        }
+    }
     noteToView?.let { id ->
         NoteViewSheet(
             noteId = id,
@@ -314,7 +317,6 @@ fun HomeContent(
     onAddStory: () -> Unit = {},
     onChatClick: (Room) -> Unit = {},
     onFriendClick: (UserProfile) -> Unit = {},
-    marks: ChatMarks = ChatMarks(),
     onChatMenu: (ChatRowAction, HomeRow) -> Unit = { _, _ -> },
     onOwnStoryLongPress: (Story) -> Unit = {},
     /** Opens at your own story. */
@@ -326,7 +328,7 @@ fun HomeContent(
     onRetry: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
-    val rows = remember(rooms, friends, me, now, marks) { homeChatRows(rooms, friends, me, now, marks) }
+    val rows = remember(rooms, friends, me, now) { homeChatRows(rooms, friends, me, now) }
     val ownTile = remember(me, stories, notes) { ownHomeTile(me, stories, notes) }
     val otherTiles = remember(stories, notes, friends, me, filter, sort) {
         homeOtherTiles(stories, notes, friends, me?.id, filter, sort)
@@ -728,11 +730,19 @@ private fun HomeChatRow(
                         color = scheme.onSurfaceVariant,
                     )
                 }
-                if (row.pinned || row.unread) {
+                if (row.pinned || row.muted || row.unread) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (row.pinned) {
                             Icon(
                                 painterResource(R.drawable.ic_keep_filled),
+                                contentDescription = null,
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        if (row.muted) {
+                            Icon(
+                                painterResource(R.drawable.ic_notifications_off),
                                 contentDescription = null,
                                 tint = scheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp),
@@ -765,7 +775,7 @@ private fun HomeChatRow(
             onDismiss = { menuOpen = false },
             groups = chatRowMenu(row).map { group ->
                 group.map { (action, label, icon) ->
-                    ApolloMenuItem(label, onClick = { onMenu(action) }, icon = icon, unsupported = action.unsupported)
+                    ApolloMenuItem(label, onClick = { onMenu(action) }, icon = icon, destructive = action.destructive)
                 }
             },
         )
@@ -773,14 +783,14 @@ private fun HomeChatRow(
 }
 
 /** Long press on a chat, in the iPhone app's order. */
-enum class ChatRowAction(val unsupported: Boolean = false) {
+enum class ChatRowAction(val destructive: Boolean = false) {
     ViewProfile,
     GroupDetails,
     Pin,
-    Notifications(unsupported = true),
+    Notifications,
     MarkUnread,
-    ClearChat(unsupported = true),
-    Block(unsupported = true),
+    ClearChat(destructive = true),
+    Block(destructive = true),
 }
 
 internal fun chatRowMenu(row: HomeRow): List<List<Triple<ChatRowAction, String, Int>>> {
@@ -793,16 +803,16 @@ internal fun chatRowMenu(row: HomeRow): List<List<Triple<ChatRowAction, String, 
     val main = listOfNotNull(
         about,
         Triple(ChatRowAction.Pin, if (row.pinned) "Unpin" else "Pin", if (row.pinned) R.drawable.ic_keep_filled else R.drawable.ic_keep),
-        Triple(ChatRowAction.Notifications, "Notifications", R.drawable.ic_notifications),
+        Triple(ChatRowAction.Notifications, "Notifications", if (row.muted) R.drawable.ic_notifications_off else R.drawable.ic_notifications),
         when {
-            row.markedUnread -> Triple(ChatRowAction.MarkUnread, "Mark as read", R.drawable.ic_mark_chat_read)
-            row.unread -> null
+            row.room.messages.isEmpty() -> null
+            row.unread -> Triple(ChatRowAction.MarkUnread, "Mark as read", R.drawable.ic_mark_chat_read)
             else -> Triple(ChatRowAction.MarkUnread, "Mark as unread", R.drawable.ic_mark_chat_unread)
         },
     )
     val last = listOfNotNull(
-        Triple(ChatRowAction.ClearChat, "Clear chat", R.drawable.ic_delete),
-        Triple(ChatRowAction.Block, "Block user", R.drawable.ic_block).takeIf { !row.isGroup },
+        Triple(ChatRowAction.ClearChat, "Clear chat", R.drawable.ic_delete).takeIf { row.room.messages.isNotEmpty() },
+        Triple(ChatRowAction.Block, "Block user", R.drawable.ic_block).takeIf { !row.isGroup && row.profile != null },
     )
-    return listOf(main, last)
+    return listOf(main, last).filter { it.isNotEmpty() }
 }

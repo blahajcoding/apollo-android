@@ -40,6 +40,7 @@ import dev.blahaj.apollo.client.VoteNoteResponse
 import dev.blahaj.apollo.client.groupInviteCode
 import java.io.IOException
 import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -67,6 +68,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * prove the window connects, so the check is on the window's oldest message.
  */
 internal fun mergeRoom(existing: Room, incoming: Room): Room {
+    // Cleared on another device: `/state` then has nothing left, and doesn't say why.
+    if (incoming.messages.isEmpty() && existing.messages.size > 1 && incoming.hasEarlier != true) return incoming
     val clearedThrough = maxOf(incoming.clearedThrough ?: 0, existing.clearedThrough ?: 0).takeIf { it > 0 }
     val old = existing.messages.filter { clearedThrough == null || it.seq > clearedThrough }
     val new = incoming.messages.filter { clearedThrough == null || it.seq > clearedThrough }
@@ -496,6 +499,72 @@ class LiveApolloRepository(
         updateMessage(seq) { it.copy(unsent = true, text = null, image = null, reactions = emptyList()) }
     }
 
+    override suspend fun editMessage(seq: Long, text: String, clientId: String): Result<Unit> = mutate {
+        val revision = _state.value?.rooms?.firstNotNullOfOrNull { room -> room.messages.firstOrNull { it.seq == seq } }?.editCount ?: 0
+        val now = client.editMessage(seq, text, revision, clientId)
+        updateMessage(seq) { it.copy(text = text, editCount = now) }
+    }
+
+    private class Typing(val roomId: String, val nonce: String)
+
+    private var typing: Typing? = null
+    private val typingLock = Mutex()
+
+    // In the repository's scope: leaving the chat must still take the sign away.
+    override fun setTyping(roomId: String, active: Boolean) {
+        scope.launch {
+            typingLock.withLock {
+                val now = typing?.takeIf { it.roomId == roomId }
+                if (active && _state.value?.chatActivity?.typing == false) return@withLock
+                if (!active && now == null) return@withLock
+                val next = now ?: Typing(roomId, UUID.randomUUID().toString().uppercase())
+                typing = next.takeIf { active }
+                apiCall { client.setTyping(roomId, active, next.nonce, room(roomId)?.let(::lastMessage)?.seq) }
+            }
+        }
+    }
+
+    private fun room(roomId: String): Room? = _state.value?.rooms?.firstOrNull { it.id == roomId }
+
+    private fun updateRoom(roomId: String, change: (Room) -> Room) =
+        _state.update { current -> current?.copy(rooms = current.rooms.map { if (it.id == roomId) change(it) else it }) }
+
+    private fun lastSeq(roomId: String): Long =
+        room(roomId)?.let(::lastMessage)?.seq ?: throw IllegalStateException("There are no messages in this chat.")
+
+    override suspend fun setChatPinned(roomId: String, pinned: Boolean): Result<Unit> = mutate {
+        client.setChatPinned(roomId, pinned)
+        updateRoom(roomId) { it.copy(pinPriority = if (pinned) it.pinPriority ?: it.revision ?: 0 else null) }
+    }
+
+    override suspend fun setChatMuted(roomId: String, until: Long): Result<Unit> = mutate {
+        client.setChatMuted(roomId, until)
+        updateRoom(roomId) { it.copy(mutedUntil = until.takeIf { it != 0L }) }
+    }
+
+    override suspend fun setChatUnread(roomId: String, unread: Boolean): Result<Unit> = mutate {
+        val seq = lastSeq(roomId)
+        val reminder = if (unread) client.markChatUnread(roomId, seq) else null
+        if (!unread) client.markChatRead(roomId, seq, room(roomId)?.reminder)
+        updateRoom(roomId) { it.copy(unread = unread, reminder = reminder) }
+    }
+
+    override suspend fun clearChat(roomId: String): Result<Unit> = mutate {
+        val seq = lastSeq(roomId)
+        client.clearChat(roomId, seq)
+        updateRoom(roomId) { room ->
+            room.copy(messages = room.messages.filter { it.seq > seq }, hasEarlier = false, clearedThrough = seq, unread = false, reminder = null)
+        }
+    }
+
+    override suspend fun setBlocked(userId: String, blocked: Boolean): Result<Unit> = mutate {
+        client.setBlocked(userId, blocked)
+        _state.update { current ->
+            if (blocked) current?.copy(friends = current.friends.filterNot { it.id == userId })
+            else current?.copy(blocked = current.blocked.filterNot { it.id == userId })
+        }
+    }
+
     override suspend fun setProfile(
         name: String?,
         username: String?,
@@ -600,6 +669,21 @@ class LiveApolloRepository(
             })
         }
         result
+    }
+
+    override suspend fun replyToStory(roomId: String, storyId: String, text: String, clientId: String): Result<Long?> =
+        mutate { client.replyToStory(roomId, storyId, text, clientId) }
+
+    override suspend fun getStory(storyId: String, messageSeq: Long?): Result<Story> = apiCall { client.getStoryDetail(storyId, messageSeq) }
+
+    override fun markStoryViewed(storyId: String) {
+        scope.launch {
+            apiCall { client.markStoryViewed(storyId) }.onSuccess { count ->
+                _state.update { current ->
+                    current?.copy(stories = current.stories.map { if (it.id == storyId) it.copy(viewed = true, viewCount = count ?: it.viewCount) else it })
+                }
+            }
+        }
     }
 
     override suspend fun getStoryViewers(storyId: String): Result<List<StoryViewer>> =
