@@ -15,10 +15,12 @@ import dev.blahaj.apollo.ScreenshotTest
 import dev.blahaj.apollo.client.ApolloTime
 import dev.blahaj.apollo.client.ProfileDetailResponse
 import dev.blahaj.apollo.client.Story
+import dev.blahaj.apollo.client.StoryPoll
 import dev.blahaj.apollo.client.UserMention
 import dev.blahaj.apollo.client.UserProfile
 import dev.blahaj.apollo.data.ApolloRepository
 import dev.blahaj.apollo.ui.AppSnackbar
+import dev.blahaj.apollo.ui.components.StoryThumb
 import dev.blahaj.apollo.ui.nav.Route
 import dev.blahaj.apollo.ui.settings.W5Navigator
 import dev.blahaj.apollo.ui.settings.W5Providers
@@ -217,5 +219,20 @@ class ProfileBehaviorTest : ScreenshotTest() {
         val passed = StoryViewerSource.get("profile-user-me")
         assertNotNull(passed)
         assertTrue(passed!!.any { it.id == "expired-pin" })
+    }
+
+    @Test
+    fun storyTileKeepsCaptionAndPollApart() {
+        val caption = "32 blocks of render distance, one lighthouse, no excuses"
+        val question = "which block got the best 8x8 inventory ever made"
+        compose.setContent {
+            W5Providers(w5Repo()) {
+                StoryThumb(Story("s", "u-1", text = caption, poll = StoryPoll(question, listOf("A", "B")))) {}
+            }
+        }
+        compose.waitForIdle()
+        val captionBottom = compose.onNodeWithText(caption, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.bottom
+        val questionTop = compose.onNodeWithText(question, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+        assertTrue("caption ends at $captionBottom, question starts at $questionTop", captionBottom <= questionTop)
     }
 }

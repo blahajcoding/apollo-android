@@ -152,11 +152,12 @@ fun StoryThumb(
                         style = MaterialTheme.typography.bodySmallEmphasized,
                         color = Color.White,
                         textAlign = TextAlign.Center,
-                        maxLines = 4,
+                        // The poll's question takes the lower part.
+                        maxLines = if (pollQuestion.isNullOrBlank()) 4 else 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(horizontal = 12.dp),
+                            .align(if (pollQuestion.isNullOrBlank()) Alignment.Center else Alignment.TopCenter)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                     )
                 }
             }
