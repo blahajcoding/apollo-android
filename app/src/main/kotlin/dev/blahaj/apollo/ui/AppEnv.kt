@@ -27,7 +27,8 @@ interface Navigator {
 }
 
 class AppSnackbar(
-    private val hostState: SnackbarHostState? = null,
+    /** Also shown by windows of their own, such as [dev.blahaj.apollo.ui.profile.ProfileCard], which would cover the message. */
+    val hostState: SnackbarHostState? = null,
     private val scope: CoroutineScope? = null,
 ) {
     fun show(message: String, action: String? = null, onAction: (() -> Unit)? = null) {

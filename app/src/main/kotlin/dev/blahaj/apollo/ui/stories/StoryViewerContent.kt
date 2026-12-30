@@ -177,6 +177,7 @@ class StoryViewerCallbacks(
     val onOpenMenu: () -> Unit = {},
     val onOpenSong: (String) -> Unit = {},
     val onReply: () -> Unit = {},
+    val onOpenAuthor: () -> Unit = {},
     val onUpvoteUnsupported: () -> Unit = {},
     val onDownvoteUnsupported: () -> Unit = {},
     val onToggleMute: () -> Unit = {},
@@ -453,49 +454,58 @@ fun StoryViewerContent(
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Avatar(
-                userId = state.author?.id ?: group.authorId,
-                name = authorName,
-                size = 48.dp,
-                revision = state.author?.revision,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                NameWithBadge(
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .clickable(onClickLabel = "View profile", role = Role.Button, onClick = callbacks.onOpenAuthor),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Avatar(
+                    userId = state.author?.id ?: group.authorId,
                     name = authorName,
-                    style = MaterialTheme.typography.titleMediumEmphasized.copy(color = Color.White),
-                    modifier = Modifier.semantics(mergeDescendants = true) {},
-                    verified = state.author?.verified == true,
+                    size = 48.dp,
+                    revision = state.author?.revision,
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = "@$authorHandle · ${relativeTime(story.created.epochSeconds, state.nowSeconds)}" +
-                            story.resharedFrom?.let { " · from @${it.username}" }.orEmpty(),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.86f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                Column(modifier = Modifier.weight(1f)) {
+                    NameWithBadge(
+                        name = authorName,
+                        style = MaterialTheme.typography.titleMediumEmphasized.copy(color = Color.White),
+                        modifier = Modifier.semantics(mergeDescendants = true) {},
+                        verified = state.author?.verified == true,
                     )
-                    Icon(
-                        painter = painterResource(visibilityIcon),
-                        contentDescription = if (effectivePublic) "Public story" else "Friends story",
-                        tint = Color.White.copy(alpha = 0.86f),
-                        modifier = Modifier.size(16.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "@$authorHandle · ${relativeTime(story.created.epochSeconds, state.nowSeconds)}" +
+                                story.resharedFrom?.let { " · from @${it.username}" }.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.86f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Icon(
+                            painter = painterResource(visibilityIcon),
+                            contentDescription = if (effectivePublic) "Public story" else "Friends story",
+                            tint = Color.White.copy(alpha = 0.86f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    val statParts = listOfNotNull(
+                        story.score?.let { "$it score" },
+                        story.viewCount?.let { "$it views" },
                     )
-                }
-                val statParts = listOfNotNull(
-                    story.score?.let { "$it score" },
-                    story.viewCount?.let { "$it views" },
-                )
-                if (statParts.isNotEmpty()) {
-                    Text(
-                        text = statParts.joinToString(" · "),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = Color.White.copy(alpha = 0.86f),
-                    )
+                    if (statParts.isNotEmpty()) {
+                        Text(
+                            text = statParts.joinToString(" · "),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = Color.White.copy(alpha = 0.86f),
+                        )
+                    }
                 }
             }
             Row(

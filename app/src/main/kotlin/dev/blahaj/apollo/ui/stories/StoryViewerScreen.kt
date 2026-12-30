@@ -49,6 +49,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.blahaj.apollo.client.Story
 import dev.blahaj.apollo.client.StorySend
 import dev.blahaj.apollo.client.UserProfile
+import dev.blahaj.apollo.ui.nav.LocalPageOnTop
+import dev.blahaj.apollo.ui.profile.ProfileCard
 import dev.blahaj.apollo.client.lookupAppleMusicSong
 import dev.blahaj.apollo.client.parseAppleMusicSongLink
 import dev.blahaj.apollo.client.AppState
@@ -145,18 +147,20 @@ internal fun StoryViewerScreenInternal(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    var appActive by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    var appResumed by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            appActive = when (event) {
+            appResumed = when (event) {
                 Lifecycle.Event.ON_RESUME -> true
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> false
-                else -> appActive
+                else -> appResumed
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    // Under another page a story would run out and take that page away with it.
+    val appActive = appResumed && LocalPageOnTop.current
     val accessibility = remember(context) {
         context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
     }
@@ -272,6 +276,7 @@ internal fun StoryViewerScreenInternal(
     var sendingReply by remember(story.id) { mutableStateOf(false) }
     var sendTo by remember(story.id) { mutableStateOf<StorySend?>(null) }
     var showDeleteDialog by remember(story.id) { mutableStateOf(false) }
+    var showProfile by remember(story.id) { mutableStateOf(false) }
     val ownActions = remember(repo, meId) { OwnStoryActions(repo, snackbar, scope) }
     val effectivePublic = ownActions.isPublic(story)
 
@@ -290,7 +295,7 @@ internal fun StoryViewerScreenInternal(
         )
     }
 
-    val sheetOpen = showViewers || showReply || sendTo != null || showDeleteDialog
+    val sheetOpen = showViewers || showReply || sendTo != null || showDeleteDialog || showProfile
     val paused = shouldPauseStory(
         menuOpen = menuOpen,
         sheetOpen = sheetOpen,
@@ -424,6 +429,7 @@ internal fun StoryViewerScreenInternal(
                     if (!opened) snackbar.show("No app can open Apple Music.")
                 },
                 onReply = { showReply = true },
+                onOpenAuthor = { showProfile = true },
                 onUpvoteUnsupported = {
                     unsupported.show("Story votes", "Story votes can't be sent from Android yet.")
                 },
@@ -489,7 +495,7 @@ internal fun StoryViewerScreenInternal(
                             authorName = author?.name ?: "this person",
                             onViewProfile = {
                                 menuOpen = false
-                                nav.go(Route.Profile(currentAuthorId))
+                                showProfile = true
                             },
                             onShare = {
                                 menuOpen = false
@@ -556,6 +562,8 @@ internal fun StoryViewerScreenInternal(
                 }
             }
         }
+
+        if (showProfile) ProfileCard(currentAuthorId, onDismiss = { showProfile = false })
 
         if (showDeleteDialog) {
             DeleteStoryDialog(

@@ -119,10 +119,12 @@ data class ProfileUiState(
     val sync: SyncStatus = SyncStatus.Idle,
     val isDemo: Boolean = false,
     val isTab: Boolean = false,
+    /** On a [ProfileCard]: it closes instead of going back, and starts below the status bar. */
+    val isCard: Boolean = false,
 )
 
 @Composable
-fun ProfileScreen(userId: String, isTab: Boolean = false) {
+fun ProfileScreen(userId: String, isTab: Boolean = false, isCard: Boolean = false) {
     val repo = LocalRepo.current
     val navigator = LocalNavigator.current
     val snackbar = LocalSnackbar.current
@@ -273,7 +275,7 @@ fun ProfileScreen(userId: String, isTab: Boolean = false) {
     }
 
     ProfileContent(
-        state = uiState,
+        state = uiState.copy(isCard = isCard),
         onBack = { navigator.back() },
         onRetry = {
             reloadKey++
@@ -545,16 +547,16 @@ private fun ProfileBody(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .statusBarsPadding()
+                        .then(if (state.isCard) Modifier else Modifier.statusBarsPadding())
                         .height(56.dp)
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (!self) {
+                    if (!self || state.isCard) {
                         IconButton(shapes = IconButtonDefaults.shapes(), onClick = onBack) {
                             Icon(
-                                painter = painterResource(R.drawable.ic_arrow_back),
-                                contentDescription = "Back",
+                                painter = painterResource(if (state.isCard) R.drawable.ic_close else R.drawable.ic_arrow_back),
+                                contentDescription = if (state.isCard) "Close" else "Back",
                             )
                         }
                     } else {
@@ -635,7 +637,7 @@ private fun ProfileHeader(
         // covers the photo they follow the theme like everywhere else.
         val headerPx = with(density) { headerHeight.toPx() }
         val statusBarPx = WindowInsets.statusBars.getTop(density).toFloat()
-        if (LocalPageOnTop.current && !covered && parallax < headerPx - statusBarPx) {
+        if (!state.isCard && LocalPageOnTop.current && !covered && parallax < headerPx - statusBarPx) {
             SystemBarIcons(whiteStatus = whiteStatusIconsOverHeader(tone, scheme.secondaryContainer, scheme.surface, parallax, statusBarPx, headerPx))
         }
         val bottomScrimHeight = if (hasPhoto) {
@@ -704,12 +706,12 @@ private fun ProfileHeader(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .fillMaxWidth()
-                    .statusBarsPadding()
+                    .then(if (state.isCard) Modifier.padding(top = 8.dp) else Modifier.statusBarsPadding())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (!state.isTab) {
-                    MediaIconButton(R.drawable.ic_arrow_back, "Back", onBack)
+                    if (state.isCard) MediaIconButton(R.drawable.ic_close, "Close", onBack) else MediaIconButton(R.drawable.ic_arrow_back, "Back", onBack)
                 }
                 if (state.isDemo) DemoChip(Modifier.padding(start = 8.dp), media = true)
                 Spacer(Modifier.weight(1f))

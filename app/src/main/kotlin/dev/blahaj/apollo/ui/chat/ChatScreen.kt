@@ -2429,6 +2429,8 @@ private fun ChatComposer(
                 FilledIconButton(
                     onClick = { onAttachMenuOpenChange(!attachMenuOpen) },
                     enabled = editTarget == null,
+                    // As tall as one line of the field next to it.
+                    modifier = Modifier.size(56.dp),
                     shapes = IconButtonDefaults.shapes(),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = scheme.primaryContainer,
@@ -2463,7 +2465,7 @@ private fun ChatComposer(
                 enabled = !savingEdit,
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 56.dp)
                     .focusRequester(focus),
                 placeholder = {
                     Text(
@@ -2516,7 +2518,7 @@ private fun ChatComposer(
                     }
                 },
                 maxLines = 6,
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(28.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { onSend() }),
                 colors = TextFieldDefaults.colors(
