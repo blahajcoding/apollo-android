@@ -5,6 +5,7 @@ import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -24,7 +25,7 @@ import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
@@ -44,9 +45,6 @@ private const val TAB_BEHIND_SHIFT = 0.04f
 /** Where the pulled tab sits, as a fraction of the width, once the back gesture is complete. */
 private const val TAB_PULLED_SHIFT = 0.18f
 
-/** How far past the pulled position the leaving tab slides while it fades out, as a fraction of the width. */
-private const val TAB_EXIT_SHIFT = 0.12f
-
 /** Updates [history] when switching to [tab]. [Tab.Chats] is the root tab. */
 fun pushTabHistory(history: List<Tab>, tab: Tab): List<Tab> {
     if (tab == Tab.Chats) return listOf(Tab.Chats)
@@ -59,17 +57,16 @@ fun pushTabHistory(history: List<Tab>, tab: Tab): List<Tab> {
 fun popTabHistory(history: List<Tab>): List<Tab> =
     if (history.size > 1) history.dropLast(1) else listOf(Tab.Chats)
 
-/** The tab a committed back leaves behind, drawn on top of the tab it returns to while it slides away. */
-private class TabExit(val leaving: Tab, val revealed: Tab, val direction: Float, val dragY: Float)
+/** The tab a back leaves, still fading from where the gesture let go of it. [pull] is how far that was. */
+private class TabExit(val leaving: Tab, val pull: Float, val direction: Float, val dragY: Float)
 
 /**
  * Hosts the top-level tabs with predictive back animations when going back after switching tabs.
  * Tabs stay in a single keyed container backed by a [rememberSaveableStateHolder] so starting,
  * cancelling, or committing a back gesture never resets the active tab's scroll or input state.
  *
- * When a back is committed (gesture released, or a back button press), the pulled tab keeps moving
- * from wherever the gesture left it: it finishes the pull, the history pops, and then it slides a
- * little further and fades out over the tab it returns to. Nothing jumps or cuts.
+ * The gesture pulls the tab aside and shows the one behind it. Letting go, or pressing back, switches
+ * right away: nothing waits for an animation, the tab that was left only fades out quickly.
  */
 @Composable
 fun TabBackHost(
@@ -92,42 +89,35 @@ fun TabBackHost(
 
     val scope = rememberCoroutineScope()
     val currentOnPopTab by rememberUpdatedState(onPopTab)
-    val backProgress = remember { Animatable(0f) }
-    val exitProgress = remember { Animatable(0f) }
     val switchAlpha = remember { Animatable(1f) }
     var lastTab by remember { mutableStateOf(currentTab) }
+    var pull by remember { mutableFloatStateOf(0f) }
     var direction by remember { mutableFloatStateOf(1f) }
     var dragY by remember { mutableFloatStateOf(0f) }
     var activeGesture by remember { mutableStateOf(false) }
     var exit by remember { mutableStateOf<TabExit?>(null) }
+    var exitProgress by remember { mutableFloatStateOf(0f) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
 
-    // Runs on the host's own scope, so it keeps going even if the back handler is torn down after the commit.
-    fun commitBack(outgoing: Tab, incoming: Tab) {
-        if (settleJob?.isActive == true) return
+    fun commitBack(outgoing: Tab) {
+        val left = TabExit(leaving = outgoing, pull = pull, direction = direction, dragY = dragY)
+        exitProgress = 0f
+        exit = left
+        pull = 0f
+        activeGesture = false
+        currentOnPopTab()
+        // On the host's own scope, so it keeps going even if the back handler is torn down after the switch.
         settleJob = scope.launch {
             try {
-                if (!reduced) {
-                    backProgress.animateTo(1f, motion.defaultSpatialSpec())
-                } else {
-                    backProgress.snapTo(1f)
-                }
-                exit = TabExit(leaving = outgoing, revealed = incoming, direction = direction, dragY = dragY)
-                exitProgress.snapTo(0f)
-                currentOnPopTab()
-                exitProgress.animateTo(1f, if (reduced) motion.defaultEffectsSpec() else motion.defaultSpatialSpec())
+                animate(0f, 1f, animationSpec = motion.fastEffectsSpec()) { value, _ -> exitProgress = value }
             } finally {
-                exit = null
-                backProgress.snapTo(0f)
-                exitProgress.snapTo(0f)
-                activeGesture = false
-                dragY = 0f
+                if (exit === left) exit = null
             }
         }
     }
 
     LaunchedEffect(currentTab) {
-        val changedByBack = lastTab != currentTab && (exit != null || backProgress.value > 0.5f)
+        val changedByBack = lastTab != currentTab && exit != null
         lastTab = currentTab
         if (changedByBack || reduced) {
             switchAlpha.snapTo(1f)
@@ -137,31 +127,32 @@ fun TabBackHost(
         }
     }
 
-    // Stays enabled while a committed back settles, so a back press then doesn't fall through and close the app.
+    // Stays enabled while the left tab fades, so a hasty second back press doesn't fall through and close the app.
     val canGoBack = enabled && (previousTab != null || exit != null)
 
     PredictiveBackHandler(enabled = canGoBack) { events ->
-        // A cancelled gesture may still be springing back; finish that before following the new one.
-        if (exit != null || settleJob?.isActive == true) {
+        if (previousTab == null) {
             events.collect { }
             return@PredictiveBackHandler
         }
+        // A new gesture takes over from whatever the last one left moving.
+        settleJob?.cancel()
+        exit = null
         activeGesture = true
         val outgoing = currentTab
-        val incoming = previousTab
+        val from = pull
         var startY = Float.NaN
         try {
             events.collect { event ->
                 if (startY.isNaN()) startY = event.touchY
                 direction = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
                 dragY = event.touchY - startY
-                val target = TabBackEase.transform(event.progress.coerceIn(0f, 1f))
-                backProgress.snapTo(target)
+                pull = lerp(from, 1f, TabBackEase.transform(event.progress.coerceIn(0f, 1f)))
             }
-            if (incoming != null) commitBack(outgoing, incoming)
+            commitBack(outgoing)
         } catch (cancelled: CancellationException) {
             settleJob = scope.launch {
-                backProgress.animateTo(0f, if (reduced) snap() else motion.defaultSpatialSpec())
+                animate(pull, 0f, animationSpec = if (reduced) snap() else motion.defaultSpatialSpec()) { value, _ -> pull = value }
                 activeGesture = false
                 dragY = 0f
             }
@@ -169,72 +160,64 @@ fun TabBackHost(
         }
     }
 
-    val progress = backProgress.value
-    val leaving = exit
-    val showingPeek = leaving == null && (activeGesture || progress > 0.001f) && previousTab != null
+    // Tapping the tab that is still fading brings it back at once.
+    val leaving = exit?.takeIf { it.leaving != currentTab }
+    val showingPeek = leaving == null && previousTab != null && (activeGesture || pull > 0.001f)
     val underTab: Tab? = when {
         leaving != null -> currentTab
         showingPeek -> previousTab
         else -> null
     }
     val topTab: Tab = leaving?.leaving ?: currentTab
-    val visibleTabs = if (underTab != null && underTab != topTab) listOf(underTab, topTab) else listOf(topTab)
+
+    /** 0 while the tab behind is as far back as it goes, 1 once it is in place. */
+    fun arrived(): Float = (if (leaving != null) lerp(leaving.pull, 1f, exitProgress) else pull).coerceIn(0f, 1f)
 
     Box(modifier = modifier.fillMaxSize().background(surface)) {
-        visibleTabs.forEach { tab ->
-            val isUnder = underTab != null && tab == underTab && tab != topTab
-            val isTop = tab == topTab
+        listOfNotNull(underTab, topTab).forEach { tab ->
+            val isUnder = tab != topTab
             key(tab) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(surface)
                         .graphicsLayer {
                             if (isUnder) {
                                 if (!reduced) {
-                                    val behind = (1f - progress).coerceIn(0f, 1f)
-                                    val scale = lerp(0.95f, 1f, progress)
+                                    val scale = lerp(0.95f, 1f, arrived())
                                     scaleX = scale
                                     scaleY = scale
-                                    val dir = leaving?.direction ?: direction
-                                    translationX = -dir * behind * size.width * TAB_BEHIND_SHIFT
+                                    translationX = -(leaving?.direction ?: direction) * (1f - arrived()) * size.width * TAB_BEHIND_SHIFT
                                 }
-                            } else if (isTop && (showingPeek || leaving != null)) {
-                                val exitAmount = if (leaving != null) exitProgress.value else 0f
-                                val dir = leaving?.direction ?: direction
-                                val pullY = leaving?.dragY ?: dragY
-                                if (reduced) {
-                                    alpha = (1f - exitAmount).coerceIn(0f, 1f)
-                                } else {
-                                    val scale = lerp(1f, TAB_PULLED_SCALE, progress)
+                            } else if (leaving != null || showingPeek) {
+                                if (leaving != null) alpha = (1f - exitProgress).coerceIn(0f, 1f)
+                                if (!reduced) {
+                                    val pulled = leaving?.pull ?: pull
+                                    val scale = lerp(1f, TAB_PULLED_SCALE, pulled)
                                     val corner = lerp(
                                         0f,
                                         deviceCorner.coerceAtLeast(28.dp.toPx()),
-                                        (progress * 4f).coerceIn(0f, 1f),
+                                        (pulled * 4f).coerceIn(0f, 1f),
                                     )
-                                    translationX = dir * (progress * TAB_PULLED_SHIFT + exitAmount * TAB_EXIT_SHIFT) * size.width
-                                    translationY = progress * (pullY / size.height).coerceIn(-1f, 1f) * size.height * 0.05f
+                                    translationX = (leaving?.direction ?: direction) * pulled * TAB_PULLED_SHIFT * size.width
+                                    translationY = pulled * ((leaving?.dragY ?: dragY) / size.height).coerceIn(-1f, 1f) * size.height * 0.05f
                                     scaleX = scale
                                     scaleY = scale
-                                    alpha = (1f - exitAmount).coerceIn(0f, 1f)
                                     clip = true
                                     shape = GenericShape { sz, _ ->
                                         addRoundRect(RoundRect(0f, 0f, sz.width, sz.height, CornerRadius(corner)))
                                     }
                                 }
-                            } else if (isTop) {
+                            } else {
                                 alpha = switchAlpha.value
                             }
                         }
+                        // Inside the layer: it has to move with the tab, or it hides the one behind.
+                        .background(surface)
                         .then(
                             if (isUnder) {
-                                Modifier.drawBehind {
-                                    val scrim = if (leaving != null) {
-                                        (1f - exitProgress.value) * 0.14f
-                                    } else {
-                                        (1f - progress) * 0.14f
-                                    }
-                                    drawRect(Color.Black.copy(alpha = scrim.coerceIn(0f, 0.14f)))
+                                Modifier.drawWithContent {
+                                    drawContent()
+                                    drawRect(Color.Black, alpha = (1f - arrived()) * 0.14f)
                                 }
                             } else {
                                 Modifier
