@@ -2,6 +2,14 @@
 
 The section of a version becomes its release notes, which the app shows before updating.
 
+## 0.2.1
+
+- Going back to the previous tab now finishes with a smooth animation after you let go, and when you press back
+- Profile buttons now stretch across the screen and share the row
+- Only the person hosting an event can edit it
+- Apollo checks for updates whenever you open it or come back to it, and tells you when one is ready
+- Stories no longer flash a bright colour while they load
+
 ## 0.2.0
 
 - Tap a photo in chat to see the whole thing uncropped, with buttons to save or share it

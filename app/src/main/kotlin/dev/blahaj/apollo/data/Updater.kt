@@ -86,12 +86,26 @@ class Updater(
         ?.let { runCatching { json.decodeFromString(AppRelease.serializer(), it) }.getOrNull() }
         ?.takeIf { isNewer(it.version, current) }
 
-    /** On opening the app: looks a few times a day, and speaks up only about a version it hasn't mentioned before. */
-    fun checkNowAndThen() {
-        if (clock() - prefs.getLong(KEY_CHECKED, 0) in 0 until CHECK_EVERY_MS) mention() else check(quietly = true)
+    /**
+     * When the app is opened or comes back to the foreground: asks GitHub again, unless it asked less than
+     * [CHECK_DEBOUNCE_MS] ago, and speaks up whenever a newer version is available. Never installs anything.
+     */
+    fun checkNowAndThen(surface: Boolean = true) {
+        if (clock() - prefs.getLong(KEY_CHECKED, 0) in 0 until CHECK_DEBOUNCE_MS) {
+            if (surface) surface()
+        } else {
+            check(quietly = true, surface = surface)
+        }
     }
 
-    fun check(quietly: Boolean = false) {
+    /** Shows the sheet about a newer version that is already known, unless it is already open. */
+    private fun surface() {
+        if (_shown.value) return
+        if (_state.value.release == null) return
+        show()
+    }
+
+    fun check(quietly: Boolean = false, surface: Boolean = true) {
         if (checking?.isActive == true || downloading?.isActive == true || _state.value is UpdateState.Ready) return
         val before = _state.value
         if (!quietly) _state.value = UpdateState.Checking
@@ -103,7 +117,7 @@ class Updater(
                     if (found == null) remove(KEY_FOUND) else putString(KEY_FOUND, json.encodeToString(AppRelease.serializer(), found))
                 }
                 _state.value = if (found == null) UpdateState.UpToDate else UpdateState.Available(found)
-                if (found == null) directory.deleteRecursively() else if (quietly) mention() else show()
+                if (found == null) directory.deleteRecursively() else if (surface || !quietly) show()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -212,7 +226,7 @@ class Updater(
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
 
     internal companion object {
-        private const val CHECK_EVERY_MS = 6 * 60 * 60 * 1000L
+        private const val CHECK_DEBOUNCE_MS = 60 * 1000L
         private const val KEY_CHECKED = "checked"
         private const val KEY_FOUND = "found"
         private const val KEY_MENTIONED = "mentioned"

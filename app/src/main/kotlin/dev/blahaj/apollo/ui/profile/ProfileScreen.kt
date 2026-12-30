@@ -904,16 +904,21 @@ private fun ProfileButtons(
         label = "profileRelationButtons",
     ) { targetRelation ->
     Row(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when {
             targetRelation == null -> {
-                Button(shapes = ButtonDefaults.shapes(), onClick = onEdit) { Text("Edit") }
+                Button(shapes = ButtonDefaults.shapes(), onClick = onEdit, modifier = Modifier.weight(1f)) { Text("Edit") }
             }
             targetRelation == FriendRelation.Friend -> {
-                Box {
-                    FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = { onFriendsMenu(true) }) {
+                Box(Modifier.weight(1f)) {
+                    FilledTonalButton(
+                        shapes = ButtonDefaults.shapes(),
+                        onClick = { onFriendsMenu(true) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_check),
                             contentDescription = null,
@@ -937,18 +942,18 @@ private fun ProfileButtons(
                     )
                 }
                 if (canMessage) {
-                    Button(shapes = ButtonDefaults.shapes(), onClick = onMessage) { Text("Message") }
+                    Button(shapes = ButtonDefaults.shapes(), onClick = onMessage, modifier = Modifier.weight(1f)) { Text("Message") }
                 }
             }
             targetRelation == FriendRelation.Incoming -> {
-                Button(shapes = ButtonDefaults.shapes(), onClick = onAcceptFriend) { Text("Accept") }
-                FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = onDeclineFriend) { Text("Decline") }
+                Button(shapes = ButtonDefaults.shapes(), onClick = onAcceptFriend, modifier = Modifier.weight(1f)) { Text("Accept") }
+                FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = onDeclineFriend, modifier = Modifier.weight(1f)) { Text("Decline") }
             }
             targetRelation == FriendRelation.Outgoing -> {
-                FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = onCancelRequest) { Text("Requested") }
+                FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = onCancelRequest, modifier = Modifier.weight(1f)) { Text("Requested") }
             }
             else -> {
-                Button(shapes = ButtonDefaults.shapes(), onClick = onAddFriend) { Text("Add friend") }
+                Button(shapes = ButtonDefaults.shapes(), onClick = onAddFriend, modifier = Modifier.weight(1f)) { Text("Add friend") }
             }
         }
     }

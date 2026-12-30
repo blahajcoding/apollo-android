@@ -14,6 +14,7 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -43,7 +44,8 @@ val LocalUpdater = staticCompositionLocalOf<Updater?> { null }
 /** Looks for a new version when the app is opened and shows it. [quietPlace] is false where a sheet would interrupt something. */
 @Composable
 fun UpdatePrompt(updater: Updater, quietPlace: () -> Boolean = { true }) {
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { if (quietPlace()) updater.checkNowAndThen() }
+    val quiet by rememberUpdatedState(quietPlace)
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { updater.checkNowAndThen(surface = quiet()) }
     val shown by updater.shown.collectAsState()
     val state by updater.state.collectAsState()
     if (!shown || state.release == null) return

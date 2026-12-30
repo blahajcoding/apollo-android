@@ -80,15 +80,23 @@ class UpdaterTest {
     }
 
     @Test
-    fun mentionsAVersionOnceAndAsksGitHubRarely() = runBlocking {
+    fun surfacesAnAvailableVersionEachTimeTheAppOpensAndDebouncesChecks() = runBlocking {
         serve(release("0.1.3"))
         val first = updater()
         first.checkNowAndThen()
         first.until { first.shown.value }
         first.hide()
+        // Opened again straight away: no second request, but the known update is offered again.
         first.checkNowAndThen()
-        assertFalse(first.shown.value)
+        assertTrue(first.shown.value)
         assertEquals(1, server.records.size)
+        first.hide()
+
+        // After the debounce, opening checks GitHub again and offers the update.
+        time += 2 * 60 * 1000
+        first.checkNowAndThen()
+        first.until { first.shown.value }
+        assertEquals(2, server.records.size)
 
         // Known after a restart too, and gone once installed.
         assertEquals("0.1.3", updater().state.value.release?.version)
