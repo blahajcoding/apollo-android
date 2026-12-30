@@ -140,7 +140,12 @@ class SendingService : Service() {
                 .build()
 
         private fun show(context: Context, id: Int, notification: Notification) {
-            if (mayNotify(context)) NotificationManagerCompat.from(context).notify(id, notification)
+            if (!mayNotify(context)) return
+            try {
+                NotificationManagerCompat.from(context).notify(id, notification)
+            } catch (_: SecurityException) {
+                // Taken away this very moment.
+            }
         }
 
         /** Android 12 has no such permission and needs none. */
