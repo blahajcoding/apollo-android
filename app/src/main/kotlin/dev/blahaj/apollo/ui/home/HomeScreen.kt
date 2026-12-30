@@ -1,7 +1,14 @@
 package dev.blahaj.apollo.ui.home
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import dev.blahaj.apollo.ui.theme.reducedMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -114,6 +121,8 @@ fun HomeScreen(listState: LazyListState = rememberLazyListState()) {
     val repo = LocalRepo.current
     val navigator = LocalNavigator.current
     val snackbar = LocalSnackbar.current
+    var showBlastSheet by remember { mutableStateOf(false) }
+    var sendingBlast by remember { mutableStateOf(false) }
     val unsupported = LocalUnsupported.current
     val scope = rememberCoroutineScope()
     val me by repo.me.collectAsStateWithLifecycle()
@@ -248,6 +257,7 @@ fun HomeScreen(listState: LazyListState = rememberLazyListState()) {
                 OwnStoryMenuHost(current, storyMenuOpen, scope, onDismiss = { storyMenuOpen = false })
             }
         },
+        onBlast = { showBlastSheet = true },
         onSettings = { navigator.go(Route.Settings) },
         onNotifications = { navigator.go(Route.Notifications) },
         onLeaveNote = {
@@ -276,6 +286,30 @@ fun HomeScreen(listState: LazyListState = rememberLazyListState()) {
                 noteToView = null
                 navigator.go(Route.Chat(roomId))
             },
+        )
+    }
+    if (showBlastSheet) {
+        BlastSheet(
+            friends = state?.friends.orEmpty(),
+            blastStatus = state?.blast,
+            nowSeconds = now,
+            sending = sendingBlast,
+            onSend = { text, recipients ->
+                sendingBlast = true
+                scope.launch {
+                    repo.sendBlast(text, recipients)
+                        .onSuccess {
+                            sendingBlast = false
+                            showBlastSheet = false
+                            snackbar.show("Blast sent")
+                        }
+                        .onFailure { err ->
+                            sendingBlast = false
+                            snackbar.show(err.userMessage())
+                        }
+                }
+            },
+            onDismiss = { if (!sendingBlast) showBlastSheet = false },
         )
     }
     if (noteComposerState.open) {
@@ -321,6 +355,7 @@ fun HomeContent(
     onOwnStoryLongPress: (Story) -> Unit = {},
     /** Opens at your own story. */
     ownStoryMenu: @Composable () -> Unit = {},
+    onBlast: () -> Unit = {},
     onSettings: () -> Unit = {},
     onNotifications: () -> Unit = {},
     onLeaveNote: () -> Unit = {},
@@ -368,6 +403,12 @@ fun HomeContent(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onBlast, shapes = IconButtonDefaults.shapes()) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_campaign),
+                            contentDescription = "Send a Blast",
+                        )
+                    }
                     IconButton(onClick = onSettings, shapes = IconButtonDefaults.shapes()) {
                         Icon(
                             painter = painterResource(R.drawable.ic_settings),
@@ -414,18 +455,37 @@ fun HomeContent(
                 ),
         ) {
             OfflineBanner(sync = sync, onRetry = onRetry)
-            when {
-                loading && stateEmpty(rooms, stories, notes) -> {
+            val homePhase = when {
+                loading && stateEmpty(rooms, stories, notes) -> 0
+                loadError != null && stateEmpty(rooms, stories, notes) -> 1
+                else -> 2
+            }
+            val reduced = reducedMotion()
+            val motion = MaterialTheme.motionScheme
+            AnimatedContent(
+                targetState = homePhase,
+                transitionSpec = {
+                    if (reduced) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
+                    }
+                },
+                label = "homeContentPhase",
+                modifier = Modifier.fillMaxSize(),
+            ) { phase ->
+            when (phase) {
+                0 -> {
                     Box(modifier = Modifier.fillMaxSize()) {
                         SkeletonRows(count = 6)
                     }
                 }
-                loadError != null && stateEmpty(rooms, stories, notes) -> {
+                1 -> {
                     EmptyState(
                         icon = R.drawable.ic_cloud_off,
                         shape = MaterialShapes.SoftBurst,
                         title = "Couldn't load chats",
-                        body = loadError,
+                        body = loadError.orEmpty(),
                         button = "Try again",
                         onButton = onRetry,
                         isError = true,
@@ -549,7 +609,11 @@ fun HomeContent(
                                     friends = friends,
                                     onMenu = { action -> onChatMenu(action, row) },
                                     modifier = Modifier
-                                        .animateItem()
+                                        .animateItem(
+                                            fadeInSpec = if (reduced) null else motion.fastEffectsSpec(),
+                                            placementSpec = if (reduced) null else motion.defaultSpatialSpec(),
+                                            fadeOutSpec = if (reduced) null else motion.fastEffectsSpec(),
+                                        )
                                         .padding(horizontal = 16.dp),
                                 )
                             }
@@ -557,6 +621,7 @@ fun HomeContent(
                     }
                     }
                 }
+            }
             }
         }
     }

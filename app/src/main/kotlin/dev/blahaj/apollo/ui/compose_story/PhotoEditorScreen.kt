@@ -818,6 +818,22 @@ fun PhotoEditorContent(
     var guideX by remember { mutableStateOf(false) }
     var guideY by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf(false) }
+    var dragProximity by remember { mutableStateOf(ToolbarProximity()) }
+    val topBarAlpha by animateFloatAsState(
+        targetValue = if (dragProximity.nearTop) 0f else 1f,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "editorTopBarAlpha",
+    )
+    val rightRailAlpha by animateFloatAsState(
+        targetValue = if (dragProximity.nearRight) 0f else 1f,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "editorRightRailAlpha",
+    )
+    val bottomBarAlpha by animateFloatAsState(
+        targetValue = if (dragProximity.nearBottom) 0f else 1f,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "editorBottomBarAlpha",
+    )
     val selectedLayer = draft.layers.firstOrNull { it.id == state.selectedId }
     val selectedPoll = state.selectedId == POLL_SELECTION_ID && draft.poll != null
 
@@ -911,6 +927,7 @@ fun PhotoEditorContent(
                         guideY = gy
                         deleteTarget = del
                     },
+                    onToolbarProximity = { dragProximity = it },
                 )
             }
             if (draft.poll != null) {
@@ -926,6 +943,7 @@ fun PhotoEditorContent(
                         guideY = gy
                         deleteTarget = del
                     },
+                    onToolbarProximity = { dragProximity = it },
                 )
             }
             if (guideX) {
@@ -987,6 +1005,7 @@ fun PhotoEditorContent(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .fillMaxWidth()
+                    .graphicsLayer { alpha = topBarAlpha }
                     .statusBarsPadding()
                     .padding(horizontal = EDITOR_MARGIN, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1033,6 +1052,7 @@ fun PhotoEditorContent(
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
+                    .graphicsLayer { alpha = rightRailAlpha }
                     .padding(end = EDITOR_MARGIN),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1087,6 +1107,7 @@ fun PhotoEditorContent(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .graphicsLayer { alpha = bottomBarAlpha }
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(EDITOR_MARGIN),
@@ -1422,6 +1443,7 @@ private fun EditorLayerItem(
     bitmaps: Map<String, ImageBitmap>,
     callbacks: EditorCallbacks,
     onGuides: (Boolean, Boolean, Boolean) -> Unit,
+    onToolbarProximity: (ToolbarProximity) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val gestureModifier = Modifier
@@ -1445,6 +1467,7 @@ private fun EditorLayerItem(
             onMove = { callbacks.onTransformLayer(layer.id, it.x, it.y, it.scale, it.rotation) },
             onMoveEnd = { callbacks.onTransformEnd(layer.id, it) },
             onGuides = onGuides,
+                onToolbarProximity = onToolbarProximity,
         )
         .then(
             if (selected) {
@@ -1528,6 +1551,7 @@ private fun EditorPollItem(
     canvasPxH: Float,
     callbacks: EditorCallbacks,
     onGuides: (Boolean, Boolean, Boolean) -> Unit,
+    onToolbarProximity: (ToolbarProximity) -> Unit = {},
 ) {
     val currentCallbacks = rememberUpdatedState(callbacks)
     val cardWidth = canvasW * POLL_WIDTH_FRACTION
@@ -1558,6 +1582,7 @@ private fun EditorPollItem(
             onMove = { callbacks.onTransformPoll(it.x, it.y, it.scale, it.rotation) },
             onMoveEnd = { callbacks.onTransformEnd(POLL_SELECTION_ID, it) },
             onGuides = onGuides,
+                onToolbarProximity = onToolbarProximity,
         )
         .then(
             if (selected) {

@@ -68,9 +68,11 @@ import dev.blahaj.apollo.data.SyncStatus
 import dev.blahaj.apollo.data.relativeTime
 import dev.blahaj.apollo.data.userMessage
 import dev.blahaj.apollo.ui.LocalNavigator
+import dev.blahaj.apollo.ui.nav.Route
 import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.LocalSnackbar
 import dev.blahaj.apollo.ui.components.ApolloTopBar
+import dev.blahaj.apollo.ui.components.ConfirmDialog
 import dev.blahaj.apollo.ui.components.Avatar
 import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.EmptyState
@@ -87,6 +89,7 @@ fun NotificationsScreen() {
     val repo = LocalRepo.current
     val navigator = LocalNavigator.current
     val snackbar = LocalSnackbar.current
+    var askClearAll by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val state by repo.state.collectAsStateWithLifecycle()
     val sync by repo.sync.collectAsStateWithLifecycle()
@@ -171,6 +174,31 @@ fun NotificationsScreen() {
         }
     }
 
+    if (askClearAll) {
+        val maxId = items.mapNotNull { it.id.toLongOrNull() }.maxOrNull()
+        ConfirmDialog(
+            title = "Clear notifications?",
+            body = "This clears your notifications up to the latest one.",
+            confirm = "Clear all",
+            destructive = true,
+            onConfirm = {
+                askClearAll = false
+                if (maxId != null && maxId > 0L) {
+                    scope.launch {
+                        repo.clearNotifications(maxId)
+                            .onSuccess {
+                                items = emptyList()
+                                more = false
+                                snackbar.show("Notifications cleared")
+                            }
+                            .onFailure { snackbar.show(it.userMessage()) }
+                    }
+                }
+            },
+            onDismiss = { askClearAll = false },
+        )
+    }
+
     NotificationsContent(
         incoming = state?.incoming.orEmpty(),
         items = items,
@@ -196,6 +224,7 @@ fun NotificationsScreen() {
             }
         },
         onLoadMore = { loadPage(reset = false) },
+        onClearAll = { askClearAll = true },
         onOpen = { item ->
             if (item.id !in opened) {
                 opened = arrayListOf<String>().apply {
@@ -203,8 +232,15 @@ fun NotificationsScreen() {
                     add(item.id)
                 }
             }
+            item.id.toLongOrNull()?.takeIf { it > 0L }?.let { id ->
+                scope.launch {
+                    repo.markNotificationOpened(id)
+                    if (!item.seen) repo.setNotificationRead(id, true)
+                }
+            }
             notificationRoute(item)?.let(navigator::go)
         },
+        onProfile = { navigator.go(Route.Profile(it.id)) },
         onAccept = ::accept,
         onDecline = ::decline,
     )
@@ -229,7 +265,9 @@ fun NotificationsContent(
     onRetry: () -> Unit = {},
     onRefresh: () -> Unit = onRetry,
     onLoadMore: () -> Unit = {},
+    onClearAll: () -> Unit = {},
     onOpen: (NotificationItem) -> Unit = {},
+    onProfile: (UserProfile) -> Unit = {},
     onAccept: (UserProfile) -> Unit = {},
     onDecline: (UserProfile) -> Unit = {},
 ) {
@@ -246,9 +284,7 @@ fun NotificationsContent(
     val pullState = rememberPullToRefreshState()
 
     Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize(),
         containerColor = scheme.surface,
         topBar = {
             ApolloTopBar(
@@ -257,6 +293,9 @@ fun NotificationsContent(
                 large = true,
                 onBack = onBack,
                 actions = {
+                    if (items.any { (it.id.toLongOrNull() ?: 0L) > 0L }) {
+                        TextButton(onClick = onClearAll) { Text("Clear") }
+                    }
                     if (isDemo) DemoChip()
                 },
             )
@@ -310,7 +349,9 @@ fun NotificationsContent(
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .nestedScroll(scrollBehavior.nestedScrollConnection),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                             contentPadding = PaddingValues(bottom = 24.dp + navBottom),
                         ) {
@@ -324,6 +365,7 @@ fun NotificationsContent(
                                     index = index,
                                     count = incoming.size,
                                     busy = profile.id in busyIds,
+                                    onProfile = { onProfile(profile) },
                                     onAccept = { onAccept(profile) },
                                     onDecline = { onDecline(profile) },
                                     modifier = Modifier
@@ -431,6 +473,7 @@ private fun RequestRow(
     index: Int,
     count: Int,
     busy: Boolean,
+    onProfile: () -> Unit,
     onAccept: () -> Unit,
     onDecline: () -> Unit,
     modifier: Modifier = Modifier,
@@ -440,6 +483,7 @@ private fun RequestRow(
         count = count,
         title = profile.name,
         supporting = "@${profile.username}",
+        onClick = onProfile,
         modifier = modifier,
         leading = {
             Avatar(

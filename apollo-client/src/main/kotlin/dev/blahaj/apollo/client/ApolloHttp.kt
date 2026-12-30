@@ -175,6 +175,34 @@ internal class ApolloHttpTransport(
         return ApiResponse(raw.status, raw.etag, raw.body)
     }
 
+    suspend fun requestBinaryPost(
+        path: String,
+        headers: Map<String, String> = emptyMap(),
+    ): BinaryResponse {
+        val token = tokenProvider() ?: throw IOException(MISSING_TOKEN_MESSAGE)
+        val builder = Request.Builder()
+            .url(joinedUrl(path))
+            .header("Accept", "image/*, video/*, */*")
+            .header("Authorization", "Bearer $token")
+        for ((key, value) in headers) {
+            builder.header(key, value)
+        }
+        val request = builder
+            .post(ByteArray(0).toRequestBody(null))
+            .build()
+        val raw = executeBytes(clientFor(path), request)
+        if (raw.status < 200 || raw.status >= 300) {
+            val text = raw.bytes.toString(Charsets.UTF_8)
+            throw ApolloApiException(
+                status = raw.status,
+                path = path,
+                apiMessage = extractApiMessage(text),
+                body = text.takeIf { it.isNotEmpty() },
+            )
+        }
+        return BinaryResponse(raw.bytes, raw.contentType ?: "application/octet-stream")
+    }
+
     suspend fun requestBinary(path: String): BinaryResponse {
         val token = tokenProvider() ?: throw IOException(MISSING_TOKEN_MESSAGE)
         val request = Request.Builder()

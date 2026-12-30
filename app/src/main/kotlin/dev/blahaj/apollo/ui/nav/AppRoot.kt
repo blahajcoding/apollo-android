@@ -3,10 +3,8 @@ package dev.blahaj.apollo.ui.nav
 import android.Manifest
 import android.content.Context
 import android.os.Build
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -252,7 +250,8 @@ private fun SignedInNav(
 ) {
     val appState by repo.state.collectAsState()
     val backStack = rememberNavBackStack(Route.Main)
-    val tabState = rememberSaveable { mutableStateOf(Tab.Chats) }
+    val tabHistoryState = rememberSaveable { mutableStateOf(listOf(Tab.Chats)) }
+    val currentTab = tabHistoryState.value.lastOrNull() ?: Tab.Chats
     val homeListState = rememberLazyListState()
     val searchListState = rememberLazyListState()
     val eventsGridState = rememberLazyGridState()
@@ -265,7 +264,7 @@ private fun SignedInNav(
             unsupported = UnsupportedRequest(feature, body, altLabel, onAlt)
         }
     }
-    val navigator = remember(backStack, tabState) {
+    val navigator = remember(backStack, tabHistoryState) {
         object : Navigator {
             override fun go(route: Route) {
                 if (backStack.lastOrNull() == route) return
@@ -290,7 +289,7 @@ private fun SignedInNav(
 
             override fun selectTab(tab: Tab) {
                 backToTabs()
-                tabState.value = tab
+                tabHistoryState.value = pushTabHistory(tabHistoryState.value, tab)
             }
         }
     }
@@ -324,10 +323,7 @@ private fun SignedInNav(
         LocalUnsupported provides unsupportedHandler,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (backStack.size == 1 && tabState.value != Tab.Chats) {
-                BackHandler { tabState.value = Tab.Chats }
-            }
-            val motion = MaterialTheme.motionScheme
+            // Predictive back for tabs lives inside TabBackHost on Route.Main.
             PageStack(
                 stack = backStack.map { it as Route },
                 motionFor = ::pageMotion,
@@ -337,27 +333,25 @@ private fun SignedInNav(
                 when (route) {
                     Route.Main -> {
                         Box(modifier = Modifier.fillMaxSize()) {
-                            Crossfade(
-                                targetState = tabState.value,
-                                animationSpec = motion.defaultEffectsSpec(),
-                                label = "tabCrossfade",
+                            TabBackHost(
+                                history = tabHistoryState.value,
+                                enabled = LocalPageOnTop.current && backStack.size == 1,
+                                onPopTab = { tabHistoryState.value = popTabHistory(tabHistoryState.value) },
                             ) { tab ->
-                                Box(modifier = Modifier.fillMaxSize()) {
-                                    when (tab) {
-                                        Tab.Chats -> HomeScreen(homeListState)
-                                        Tab.Events -> EventsScreen(eventsGridState)
-                                        Tab.Search -> SearchScreen(searchListState)
-                                        Tab.You -> ProfileScreen(userId = me.id, isTab = true)
-                                    }
+                                when (tab) {
+                                    Tab.Chats -> HomeScreen(homeListState)
+                                    Tab.Events -> EventsScreen(eventsGridState)
+                                    Tab.Search -> SearchScreen(searchListState)
+                                    Tab.You -> ProfileScreen(userId = me.id, isTab = true)
                                 }
                             }
                             AppToolbar(
-                                selected = tabState.value,
+                                selected = currentTab,
                                 me = me,
                                 chatsUnread = chatsUnread,
                                 requests = requests,
                                 onTab = { tab ->
-                                    if (tab == tabState.value) {
+                                    if (tab == currentTab) {
                                         when (tab) {
                                             Tab.Chats -> scope.launch { homeListState.scrollToItem(0) }
                                             Tab.Events -> scope.launch { eventsGridState.scrollToItem(0) }

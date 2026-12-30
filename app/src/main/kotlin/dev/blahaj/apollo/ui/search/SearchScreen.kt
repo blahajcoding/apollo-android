@@ -2,7 +2,19 @@ package dev.blahaj.apollo.ui.search
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import dev.blahaj.apollo.ui.theme.reducedMotion
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -354,9 +366,7 @@ fun SearchContent(
     }
 
     Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize(),
         containerColor = scheme.surface,
         topBar = {
             ApolloTopBar(
@@ -418,7 +428,9 @@ fun SearchContent(
                 ) {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(scrollBehavior.nestedScrollConnection),
                         contentPadding = PaddingValues(bottom = Space.toolbarClearance + navBottom),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -432,6 +444,7 @@ fun SearchContent(
                                     person = person,
                                     onAccept = { onAccept(person) },
                                     onDecline = { onDecline(person) },
+                                    onProfile = { onProfile(person.id) },
                                 )
                             }
                         }
@@ -502,6 +515,9 @@ fun SearchContent(
                             }
                         }
                         val discoverPeople = state.discover.filterNot { it.person.id in localIds }
+                        val matchingRequests = requests.filter {
+                            it.id !in localIds && queryMatchesProfile(it, trimmed)
+                        }
                         val onApollo = buildList {
                             state.findResult?.let { found ->
                                 if (found.id !in localIds && discoverPeople.none { it.person.id == found.id }) {
@@ -509,6 +525,11 @@ fun SearchContent(
                                 }
                             }
                             addAll(discoverPeople)
+                            matchingRequests.forEach { req ->
+                                if (none { it.person.id == req.id }) {
+                                    add(DiscoverPerson(req, null))
+                                }
+                            }
                         }
                         if (onApollo.isNotEmpty()) {
                             item {
@@ -605,6 +626,7 @@ fun RequestRow(
     person: UserProfile,
     onAccept: () -> Unit,
     onDecline: () -> Unit,
+    onProfile: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val fontScale = LocalDensity.current.fontScale
@@ -619,7 +641,9 @@ fun RequestRow(
         val avatarGap = 12.dp.roundToPx()
         val actionsGap = 8.dp.roundToPx()
         val avatar = subcompose("avatar") {
-            Avatar(person.id, person.name, 56.dp, revision = person.revision)
+            Box(modifier = Modifier.clickable(onClick = onProfile)) {
+                Avatar(person.id, person.name, 56.dp, revision = person.revision)
+            }
         }.first().measure(Constraints())
         val actions = subcompose("actions") {
             RequestActions(person, onAccept, onDecline)
@@ -637,6 +661,7 @@ fun RequestRow(
         val textWidth = if (actionsBelow) (constraints.maxWidth - textX).coerceAtLeast(0) else besideWidth
         val name = subcompose("name") {
             Text(
+                modifier = Modifier.clickable(onClick = onProfile),
                 text = person.name,
                 style = nameStyle,
                 maxLines = 2,
@@ -645,6 +670,7 @@ fun RequestRow(
         }.first().measure(Constraints(maxWidth = textWidth))
         val handle = subcompose("handle") {
             Text(
+                modifier = Modifier.clickable(onClick = onProfile),
                 text = "@${person.username}",
                 style = handleStyle,
                 color = scheme.onSurfaceVariant,
@@ -827,7 +853,7 @@ private fun SearchChatRow(
 }
 
 @Composable
-private fun NewChatSheet(
+internal fun NewChatSheet(
     friends: List<UserProfile>,
     onDismiss: () -> Unit,
     onStartChat: (List<String>) -> Unit,
@@ -841,7 +867,6 @@ private fun NewChatSheet(
     ApolloSheet(
         title = "New chat",
         onDismiss = onDismiss,
-        fullHeight = true,
         action = {
             TextButton(
                 onClick = { onStartChat(selected) },
@@ -872,7 +897,14 @@ private fun NewChatSheet(
                 inSheet = true,
             )
         }
-        if (selectedFriends.isNotEmpty()) {
+        val reduced = reducedMotion()
+        val motion = MaterialTheme.motionScheme
+        AnimatedVisibility(
+            visible = selectedFriends.isNotEmpty(),
+            enter = if (reduced) EnterTransition.None else expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+            exit = if (reduced) ExitTransition.None else shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            Column {
             Spacer(Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(selectedFriends, key = { it.id }) { friend ->
@@ -889,6 +921,7 @@ private fun NewChatSheet(
                         },
                     )
                 }
+            }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -909,12 +942,26 @@ private fun NewChatSheet(
                         supporting = "@${friend.username}",
                         leading = { Avatar(friend.id, friend.name, 40.dp, revision = friend.revision) },
                         trailing = {
-                            Icon(
-                                painter = painterResource(
-                                    if (checked) R.drawable.ic_check_circle_filled else R.drawable.ic_radio_button_unchecked,
-                                ),
-                                contentDescription = if (checked) "Selected" else "Not selected",
-                            )
+                            AnimatedContent(
+                                targetState = checked,
+                                transitionSpec = {
+                                    if (reduced) {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    } else {
+                                        (scaleIn(initialScale = 0.75f, animationSpec = motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec())) togetherWith
+                                            (scaleOut(targetScale = 0.75f, animationSpec = motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()))
+                                    }
+                                },
+                                label = "newChatCheck",
+                            ) { isChecked ->
+                                Icon(
+                                    painter = painterResource(
+                                        if (isChecked) R.drawable.ic_check_circle_filled else R.drawable.ic_radio_button_unchecked,
+                                    ),
+                                    tint = if (isChecked) scheme.primary else scheme.onSurfaceVariant,
+                                    contentDescription = if (isChecked) "Selected" else "Not selected",
+                                )
+                            }
                         },
                         onClick = {
                             selected = if (checked) selected - friend.id else selected + friend.id

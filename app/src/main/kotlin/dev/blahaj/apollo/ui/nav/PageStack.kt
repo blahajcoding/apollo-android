@@ -280,6 +280,7 @@ internal fun PageStack(
                         }
                     }
                     val motion = if (page.landing != null) PageMotion.Zoom else motionFor(page.route)
+                    val aboveMotion = above?.let { if (it.landing != null) PageMotion.Zoom else motionFor(it.route) }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -292,7 +293,7 @@ internal fun PageStack(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    movePage(page, above, motion, deviceCorner, rtl, reduced, (page.landing ?: zoomKey(page.route))?.let { origins.bounds[it] })
+                                    movePage(page, above, motion, aboveMotion, deviceCorner, rtl, reduced, (page.landing ?: zoomKey(page.route))?.let { origins.bounds[it] })
                                 }
                                 .then(if (onTop) Modifier else Modifier.untouchable()),
                         ) {
@@ -322,10 +323,14 @@ private fun Modifier.untouchable(): Modifier = this
         }
     }
 
+internal fun riseBackTranslationY(back: Float, away: Float, height: Float): Float =
+    (back * 0.18f + away) * height
+
 private fun GraphicsLayerScope.movePage(
     page: Page,
     above: Page?,
     motion: PageMotion,
+    aboveMotion: PageMotion?,
     deviceCorner: Float,
     rtl: Boolean,
     reduced: Boolean,
@@ -341,17 +346,27 @@ private fun GraphicsLayerScope.movePage(
     val side = if (back > 0f) page.direction else if (rtl) -1f else 1f
     var corner = lerp(0f, deviceCorner.coerceAtLeast(28.dp.toPx()), ((back + away + behind) * 4f).coerceIn(0f, 1f))
     var visibleHeight = size.height
-    var x = side * back * size.width * 0.14f
-    if (above != null) x -= above.direction * behind * size.width * BEHIND_SHIFT
-    var y = back * (page.dragY / size.height).coerceIn(-1f, 1f) * size.height * 0.05f
-    var scale = pulled
+    var x = if (motion == PageMotion.Rise) 0f else side * back * size.width * 0.14f
+    if (above != null && aboveMotion != PageMotion.Rise) {
+        x -= above.direction * behind * size.width * BEHIND_SHIFT
+    }
+    var y = if (motion == PageMotion.Rise) {
+        0f
+    } else {
+        back * (page.dragY / size.height).coerceIn(-1f, 1f) * size.height * 0.05f
+    }
+    var scale = if (motion == PageMotion.Rise) {
+        lerp(1f, 0.94f, back) * lerp(1f, PULLED_SCALE, behind)
+    } else {
+        pulled
+    }
     if (reduced) {
         alpha = shown
     } else {
         when (motion) {
             PageMotion.Slide -> x += side * away * size.width
-            // After a sideways pull it carries on sideways.
-            PageMotion.Rise -> if (back > 0f) x += side * away * size.width else y += away * size.height
+            // Vertically-opening popups (Camera, TextStory, NewEvent, etc.) preview and dismiss downwards.
+            PageMotion.Rise -> y = riseBackTranslationY(back, away, size.height)
             PageMotion.Zoom -> if (origin != null && origin.width > 0f) {
                 scale = lerp(origin.width / size.width, pulled, shown)
                 x = lerp(origin.center.x - size.width / 2f, x, shown)

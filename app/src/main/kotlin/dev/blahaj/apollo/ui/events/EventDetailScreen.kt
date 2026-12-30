@@ -1,7 +1,15 @@
 package dev.blahaj.apollo.ui.events
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import dev.blahaj.apollo.ui.theme.reducedMotion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,6 +76,7 @@ import dev.blahaj.apollo.ui.components.ApolloSheet
 import dev.blahaj.apollo.ui.components.Avatar
 import dev.blahaj.apollo.ui.components.CenterLoading
 import dev.blahaj.apollo.ui.components.ConfirmDialog
+import dev.blahaj.apollo.ui.components.ReportSheet
 import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.EmptyState
 import dev.blahaj.apollo.ui.components.EventCover
@@ -108,6 +117,10 @@ fun EventDetailScreen(eventId: String) {
 
     var pendingGoing by remember { mutableStateOf<Boolean?>(null) }
     var showCancelDialog by remember { mutableStateOf(false) }
+    var showEditSheet by remember { mutableStateOf(false) }
+    var savingEdit by remember { mutableStateOf(false) }
+    var showReportSheet by remember { mutableStateOf(false) }
+    var reporting by remember { mutableStateOf(false) }
 
     // A new event can open before it is in the synced list; only say "not found" after a sync made since then.
     var checked by remember(eventId) { mutableStateOf(false) }
@@ -168,6 +181,52 @@ fun EventDetailScreen(eventId: String) {
         }
     }
 
+    if (showEditSheet && event != null) {
+        EditEventSheet(
+            event = event,
+            saving = savingEdit,
+            onSave = { options ->
+                savingEdit = true
+                scope.launch {
+                    repo.editEvent(options)
+                        .onSuccess {
+                            savingEdit = false
+                            showEditSheet = false
+                            snackbar.show("Event updated")
+                        }
+                        .onFailure { error ->
+                            savingEdit = false
+                            snackbar.show(error.serverText())
+                        }
+                }
+            },
+            onDismiss = { if (!savingEdit) showEditSheet = false },
+        )
+    }
+
+    if (showReportSheet && event != null) {
+        ReportSheet(
+            title = "Report event",
+            submitting = reporting,
+            onSubmit = { reason ->
+                reporting = true
+                scope.launch {
+                    repo.reportEvent(event.id, reason)
+                        .onSuccess {
+                            reporting = false
+                            showReportSheet = false
+                            snackbar.show("Report sent")
+                        }
+                        .onFailure { error ->
+                            reporting = false
+                            snackbar.show(error.serverText())
+                        }
+                }
+            },
+            onDismiss = { if (!reporting) showReportSheet = false },
+        )
+    }
+
     if (showCancelDialog && event != null) {
         ConfirmDialog(
             title = "Cancel event?",
@@ -216,17 +275,13 @@ fun EventDetailScreen(eventId: String) {
         onCancelEvent = { showCancelDialog = true },
         onGuest = { id -> navigator.go(Route.Profile(id)) },
         onShare = { shareEvent(context, event) },
-        onEdit = {
-            unsupported.show(
-                "Editing events",
-                "Events can't be edited on Android yet. You can cancel it and make a new one.",
-            )
-        },
+        onEdit = { showEditSheet = true },
         onReport = {
-            unsupported.show(
-                "Reporting events",
-                "Reports can't be sent from Android yet. To reach Apollo's review team, report this event in the iPhone app.",
-            )
+            if (state?.canReportEvents == false) {
+                snackbar.show("Event reporting isn't available right now.")
+            } else {
+                showReportSheet = true
+            }
         },
     )
 }
@@ -379,8 +434,8 @@ fun EventDetailContent(
                                         groups = listOf(
                                             listOf(
                                                 ApolloMenuItem("Share", onShare, icon = R.drawable.ic_share),
-                                                ApolloMenuItem("Edit", onEdit, icon = R.drawable.ic_edit, unsupported = true),
-                                                ApolloMenuItem("Report", onReport, icon = R.drawable.ic_flag, unsupported = true),
+                                                ApolloMenuItem("Edit", onEdit, icon = R.drawable.ic_edit),
+                                                ApolloMenuItem("Report", onReport, icon = R.drawable.ic_flag),
                                             ),
                                         ),
                                     )
@@ -568,24 +623,40 @@ fun EventDetailContent(
 @Composable
 private fun RsvpButton(going: Boolean, onGoing: () -> Unit, onChange: () -> Unit, modifier: Modifier = Modifier) {
     val shapes = ButtonDefaults.shapesFor(ButtonDefaults.MediumContainerHeight)
-    if (going) {
-        FilledTonalButton(
-            onClick = onChange,
-            shapes = shapes,
-            contentPadding = PaddingValues(horizontal = 24.dp),
-            modifier = modifier.height(ButtonDefaults.MediumContainerHeight),
-        ) {
-            Icon(painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(ButtonDefaults.MediumIconSize))
-            Spacer(Modifier.width(ButtonDefaults.MediumIconSpacing))
-            Text("Going", style = MaterialTheme.typography.titleMediumEmphasized)
-            Spacer(Modifier.weight(1f))
-            Text("Change RSVP", style = MaterialTheme.typography.labelLarge)
+    val reduced = reducedMotion()
+    val motion = MaterialTheme.motionScheme
+    AnimatedContent(
+        targetState = going,
+        transitionSpec = {
+            if (reduced) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                (fadeIn(motion.fastEffectsSpec()) + scaleIn(initialScale = 0.96f, animationSpec = motion.fastSpatialSpec())) togetherWith
+                    fadeOut(motion.fastEffectsSpec())
+            }
+        },
+        label = "rsvpButtonState",
+        modifier = modifier,
+    ) { isGoing ->
+        if (isGoing) {
+            FilledTonalButton(
+                onClick = onChange,
+                shapes = shapes,
+                contentPadding = PaddingValues(horizontal = 24.dp),
+                modifier = Modifier.fillMaxWidth().height(ButtonDefaults.MediumContainerHeight),
+            ) {
+                Icon(painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(ButtonDefaults.MediumIconSize))
+                Spacer(Modifier.width(ButtonDefaults.MediumIconSpacing))
+                Text("Going", style = MaterialTheme.typography.titleMediumEmphasized)
+                Spacer(Modifier.weight(1f))
+                Text("Change RSVP", style = MaterialTheme.typography.labelLarge)
+            }
+        } else {
+            Button(
+                onClick = onGoing,
+                shapes = shapes,
+                modifier = Modifier.fillMaxWidth().height(ButtonDefaults.MediumContainerHeight),
+            ) { Text("I'm going", style = MaterialTheme.typography.titleMediumEmphasized) }
         }
-    } else {
-        Button(
-            onClick = onGoing,
-            shapes = shapes,
-            modifier = modifier.height(ButtonDefaults.MediumContainerHeight),
-        ) { Text("I'm going", style = MaterialTheme.typography.titleMediumEmphasized) }
     }
 }

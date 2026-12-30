@@ -1,7 +1,12 @@
 package dev.blahaj.apollo.ui.events
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
+import dev.blahaj.apollo.ui.components.m3PressScale
+import dev.blahaj.apollo.ui.theme.reducedMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -161,9 +166,7 @@ fun EventsContent(
     val sections = splitEvents(state.events, state.meId)
 
     Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize(),
         containerColor = scheme.surface,
         topBar = {
             ApolloTopBar(
@@ -222,7 +225,9 @@ fun EventsContent(
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(if (fontScale >= 2f) 1 else 2),
                         state = gridState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(scrollBehavior.nestedScrollConnection),
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = 16.dp,
@@ -242,11 +247,18 @@ fun EventsContent(
                             )
                         }
                         items(sections.plans, key = { it.id }) { event ->
+                            val reduced = reducedMotion()
+                            val motion = MaterialTheme.motionScheme
                             EventCard(
                                 event = event,
                                 meId = state.meId,
                                 wide = fontScale >= 2f,
                                 onClick = { onEvent(event.id) },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = if (reduced) null else motion.fastEffectsSpec(),
+                                    placementSpec = if (reduced) null else motion.defaultSpatialSpec(),
+                                    fadeOutSpec = if (reduced) null else motion.fastEffectsSpec(),
+                                ),
                             )
                         }
                     }
@@ -258,11 +270,18 @@ fun EventsContent(
                             )
                         }
                         items(sections.discover, key = { it.id }) { event ->
+                            val reduced = reducedMotion()
+                            val motion = MaterialTheme.motionScheme
                             EventCard(
                                 event = event,
                                 meId = state.meId,
                                 wide = fontScale >= 2f,
                                 onClick = { onEvent(event.id) },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = if (reduced) null else motion.fastEffectsSpec(),
+                                    placementSpec = if (reduced) null else motion.defaultSpatialSpec(),
+                                    fadeOutSpec = if (reduced) null else motion.fastEffectsSpec(),
+                                ),
                             )
                         }
                     }
@@ -293,12 +312,19 @@ fun EventCard(
         append(", ${visibilityLabel(event.visibility)}")
         eventLocationText(event.location)?.let { append(", $it") }
     }
+    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
+            .m3PressScale(interaction, pressedScale = 0.97f)
             .fillMaxWidth()
             .aspectRatio(if (wide) 1.4f else 0.8f)
             .clip(RoundedCornerShape(28.dp))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .semantics(mergeDescendants = true) { contentDescription = description },
     ) {
         EventCover(event = event, modifier = Modifier.matchParentSize())

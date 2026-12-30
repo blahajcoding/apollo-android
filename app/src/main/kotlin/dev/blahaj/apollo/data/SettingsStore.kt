@@ -36,6 +36,7 @@ class SettingsStore(context: Context, scope: CoroutineScope = CoroutineScope(Sup
     val showScores: StateFlow<Boolean> = prefs.map { it.showScores }.stateIn(scope, SharingStarted.Eagerly, true)
     val storyFilter: StateFlow<StoryFilter> = prefs.map { it.storyFilter }.stateIn(scope, SharingStarted.Eagerly, StoryFilter.All)
     val storySort: StateFlow<StorySort> = prefs.map { it.storySort }.stateIn(scope, SharingStarted.Eagerly, StorySort.Recent)
+    val giphyApiKey: StateFlow<String> = prefs.map { it.giphyApiKey }.stateIn(scope, SharingStarted.Eagerly, "")
 
     suspend fun setAppearance(value: Appearance) {
         dataStore.edit { it[Keys.APPEARANCE] = value.name }
@@ -57,12 +58,17 @@ class SettingsStore(context: Context, scope: CoroutineScope = CoroutineScope(Sup
         dataStore.edit { it[Keys.STORY_SORT] = value.name }
     }
 
+    suspend fun setGiphyApiKey(value: String) {
+        dataStore.edit { it[Keys.GIPHY_API_KEY] = value.trim() }
+    }
+
     private fun Preferences.toSettings(): AppSettings = AppSettings(
         appearance = this[Keys.APPEARANCE]?.let { runCatching { Appearance.valueOf(it) }.getOrNull() } ?: Appearance.System,
         accent = this[Keys.ACCENT] ?: DEFAULT_ACCENT,
         showScores = this[Keys.SHOW_SCORES] ?: true,
         storyFilter = this[Keys.STORY_FILTER]?.let { runCatching { StoryFilter.valueOf(it) }.getOrNull() } ?: StoryFilter.All,
         storySort = this[Keys.STORY_SORT]?.let { runCatching { StorySort.valueOf(it) }.getOrNull() } ?: StorySort.Recent,
+        giphyApiKey = this[Keys.GIPHY_API_KEY] ?: "",
     )
 
     private object Keys {
@@ -71,5 +77,6 @@ class SettingsStore(context: Context, scope: CoroutineScope = CoroutineScope(Sup
         val SHOW_SCORES = booleanPreferencesKey("show_scores")
         val STORY_FILTER = stringPreferencesKey("story_filter")
         val STORY_SORT = stringPreferencesKey("story_sort")
+        val GIPHY_API_KEY = stringPreferencesKey("giphy_api_key")
     }
 }

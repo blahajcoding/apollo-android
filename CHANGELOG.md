@@ -2,6 +2,22 @@
 
 The section of a version becomes its release notes, which the app shows before updating.
 
+## 0.2.0
+
+- Tap a photo in chat to see the whole thing uncropped, with buttons to save or share it
+- Send and open view-once photos, search and send GIFs, mention friends with @, and see delivery and read receipts
+- Swipe back after switching tabs to preview and return to the previous tab
+- Camera and other popups that rise from the bottom now pull downwards when swiping back
+- Edit events you host, vote on stories, send a weekly Blast from Home, and report messages, stories, profiles, or events
+- Mark notifications as read or clear them, unfriend from a profile, sign out on the server, and delete your account from Settings
+- Profile buttons now sit below the friends counter so long names have room to breathe
+- Story editor toolbars fade out of the way when you drag a sticker near them
+- Tap someone in an incoming friend request to open their profile, and friend requests no longer stay pinned above search results
+- Popups like New chat now open as proper bottom sheets without the extra gap at the top
+- Large headers on Events, Search, and Notifications expand back when you scroll down to the top
+- Pinned stories, profile stories, and stories shared in chat stay within those stories instead of autoplaying into everyone else's
+- Subtle Material 3 animations across the app, including swiping between stories, picker selections, friend and RSVP buttons, and badges
+
 ## 0.1.2
 
 - Videos in stories keep their shape instead of being stretched

@@ -60,6 +60,7 @@ import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.LocalSnackbar
 import dev.blahaj.apollo.ui.LocalUnsupported
 import dev.blahaj.apollo.ui.components.ApolloSheet
+import dev.blahaj.apollo.ui.components.ReportSheet
 import dev.blahaj.apollo.ui.components.ButtonLoading
 import dev.blahaj.apollo.ui.components.CenterLoading
 import dev.blahaj.apollo.ui.components.LabeledField
@@ -91,11 +92,32 @@ internal fun StoryViewerScreenInternal(
     val appState by repo.state.collectAsStateWithLifecycle()
     val me by repo.me.collectAsStateWithLifecycle()
     val stateStories = appState?.stories.orEmpty()
-    val sourceStories = remember(source, appState?.stories) {
+    var restoredSourceStories by remember(source, authorId) { mutableStateOf<List<Story>>(emptyList()) }
+    val cachedSourceStories = remember(source, appState?.stories) {
         if (source.isNotBlank()) StoryViewerSource.get(source).orEmpty() else emptyList()
     }
-    val stories = remember(stateStories, sourceStories) {
-        mergeStorySources(stateStories, sourceStories)
+    LaunchedEffect(source, authorId, cachedSourceStories.isEmpty()) {
+        if (cachedSourceStories.isNotEmpty()) return@LaunchedEffect
+        val isProfilePins = source.startsWith("profile-pins-")
+        val isProfileStories = source.startsWith("profile-stories-")
+        if (!isProfilePins && !isProfileStories) return@LaunchedEffect
+        repo.getProfile(authorId).onSuccess { detail ->
+            val fetched = if (isProfilePins) detail.pins else detail.stories
+            if (fetched.isNotEmpty()) {
+                StoryViewerSource.put(source, fetched)
+                restoredSourceStories = fetched
+            }
+        }
+    }
+    val sourceStories = if (cachedSourceStories.isNotEmpty()) cachedSourceStories else restoredSourceStories
+    val stories = remember(source, stateStories, sourceStories, storyId, authorId) {
+        resolveViewerStories(
+            source = source,
+            stateStories = stateStories,
+            sourceStories = sourceStories,
+            requestedStoryId = storyId,
+            requestedAuthorId = authorId,
+        )
     }
 
     var currentAuthorId by rememberSaveable(authorId, storyId) { mutableStateOf(authorId) }
@@ -268,6 +290,8 @@ internal fun StoryViewerScreenInternal(
 
     var menuOpen by remember(story.id) { mutableStateOf(false) }
     var showViewers by remember(story.id) { mutableStateOf(false) }
+    var showReportSheet by remember { mutableStateOf(false) }
+    var reportingStory by remember { mutableStateOf(false) }
     var viewersUi by remember(story.id) { mutableStateOf<ViewersUi>(ViewersUi.Loading) }
     var viewersRetry by remember(story.id) { mutableIntStateOf(0) }
     var showReply by remember(story.id) { mutableStateOf(false) }
@@ -430,11 +454,19 @@ internal fun StoryViewerScreenInternal(
                 },
                 onReply = { showReply = true },
                 onOpenAuthor = { showProfile = true },
-                onUpvoteUnsupported = {
-                    unsupported.show("Story votes", "Story votes can't be sent from Android yet.")
+                onUpvote = {
+                    val nextVote = if ((story.vote ?: 0) > 0) 0 else 1
+                    scope.launch {
+                        repo.voteStory(story.id, nextVote)
+                            .onFailure { snackbar.show(it.userMessage()) }
+                    }
                 },
-                onDownvoteUnsupported = {
-                    unsupported.show("Story votes", "Story votes can't be sent from Android yet.")
+                onDownvote = {
+                    val nextVote = if ((story.vote ?: 0) < 0) 0 else -1
+                    scope.launch {
+                        repo.voteStory(story.id, nextVote)
+                            .onFailure { snackbar.show(it.userMessage()) }
+                    }
                 },
                 onToggleMute = { audioMuted = !audioMuted },
                 onRetryMedia = {
@@ -516,16 +548,36 @@ internal fun StoryViewerScreenInternal(
                             },
                             onReport = {
                                 menuOpen = false
-                                unsupported.show(
-                                    "Reporting a profile",
-                                    "Reports can't be sent from Android yet. To reach Apollo's review team, report this profile in the iPhone app.",
-                                )
+                                showReportSheet = true
                             },
                         )
                     }
                 }
             },
         )
+
+        if (showReportSheet) {
+            ReportSheet(
+                title = "Report story",
+                submitting = reportingStory,
+                onSubmit = { reason ->
+                    reportingStory = true
+                    scope.launch {
+                        repo.reportStory(story.id, reason)
+                            .onSuccess {
+                                reportingStory = false
+                                showReportSheet = false
+                                snackbar.show("Report sent")
+                            }
+                            .onFailure { err ->
+                                reportingStory = false
+                                snackbar.show(err.userMessage())
+                            }
+                    }
+                },
+                onDismiss = { if (!reportingStory) showReportSheet = false },
+            )
+        }
 
         if (showViewers) {
             ApolloSheet(title = null, onDismiss = { showViewers = false }) {

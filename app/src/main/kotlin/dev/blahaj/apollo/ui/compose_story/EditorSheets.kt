@@ -662,8 +662,8 @@ fun MusicSheetContent(
                 EmptyState(
                     icon = R.drawable.ic_music_off,
                     shape = MaterialShapes.Cookie4Sided,
-                    title = "Audio isn't available here yet",
-                    body = "Adding sound needs the iPhone app. You can still add a song link.",
+                    title = "Music clips aren't enabled yet",
+                    body = "Apollo's music library is currently disabled on the server. You can still attach an Apple Music song link.",
                     button = "Add a song link",
                     onButton = { tab = 0 },
                 )

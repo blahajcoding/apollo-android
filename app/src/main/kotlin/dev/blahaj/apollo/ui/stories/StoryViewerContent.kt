@@ -4,7 +4,17 @@ package dev.blahaj.apollo.ui.stories
 
 import android.graphics.Bitmap
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -85,6 +95,7 @@ import dev.blahaj.apollo.ui.components.NameWithBadge
 import dev.blahaj.apollo.ui.theme.EmberStops
 import dev.blahaj.apollo.ui.theme.MediaColors
 import dev.blahaj.apollo.ui.theme.emberBrush
+import dev.blahaj.apollo.ui.theme.reducedMotion
 
 sealed interface StoryMediaUi {
     data object Background : StoryMediaUi
@@ -178,8 +189,8 @@ class StoryViewerCallbacks(
     val onOpenSong: (String) -> Unit = {},
     val onReply: () -> Unit = {},
     val onOpenAuthor: () -> Unit = {},
-    val onUpvoteUnsupported: () -> Unit = {},
-    val onDownvoteUnsupported: () -> Unit = {},
+    val onUpvote: () -> Unit = {},
+    val onDownvote: () -> Unit = {},
     val onToggleMute: () -> Unit = {},
     val onRetryMedia: () -> Unit = {},
     val onMediaReady: () -> Unit = {},
@@ -205,22 +216,50 @@ fun StoryViewerContent(
     val story = queue.currentStory ?: return
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val density = LocalDensity.current
+    val reduced = reducedMotion()
+    val motion = MaterialTheme.motionScheme
     var dragX by remember(story.id) { mutableFloatStateOf(0f) }
     var dragY by remember(story.id) { mutableFloatStateOf(0f) }
     var dragging by remember(story.id) { mutableStateOf(false) }
+    val canGoNextPerson = queue.nextPerson() != null
+    val canGoPrevPerson = queue.previousPerson() != null
+    val visualDragX = when {
+        reduced -> 0f
+        dragX < 0f -> dragX * if (if (rtl) canGoPrevPerson else canGoNextPerson) 0.42f else 0.12f
+        dragX > 0f -> dragX * if (if (rtl) canGoNextPerson else canGoPrevPerson) 0.42f else 0.12f
+        else -> 0f
+    }
+    val animatedDragX by animateFloatAsState(
+        targetValue = if (dragging) visualDragX else 0f,
+        animationSpec = if (reduced || dragging) snap() else motion.fastSpatialSpec(),
+        label = "storyDragX",
+    )
     val dismissProgress = (dragY.coerceAtLeast(0f) / 600f).coerceIn(0f, 1f)
-    val dragScale = 1f - 0.15f * dismissProgress
+    val horizontalProgress = (kotlin.math.abs(animatedDragX) / 600f).coerceIn(0f, 1f)
+    val dragScale = (1f - 0.15f * dismissProgress) * (1f - 0.04f * horizontalProgress)
     val chromeAlpha by animateFloatAsState(
         targetValue = if (state.chromeVisible) 1f else 0f,
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        animationSpec = if (reduced) snap() else motion.defaultEffectsSpec(),
         label = "storyChrome",
     )
+
+    // Track navigation direction so taps and swipes transition in the direction of movement.
+    var prevPosition by remember { mutableStateOf(queue.groupIndex to queue.storyIndex) }
+    var transitionDir by remember { mutableStateOf(1) }
+    val currentPosition = queue.groupIndex to queue.storyIndex
+    if (currentPosition != prevPosition) {
+        val forward = currentPosition.first > prevPosition.first ||
+            (currentPosition.first == prevPosition.first && currentPosition.second >= prevPosition.second)
+        transitionDir = if (forward) (if (rtl) -1 else 1) else (if (rtl) 1 else -1)
+        prevPosition = currentPosition
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
             .graphicsLayer {
+                translationX = animatedDragX
                 translationY = dragY
                 scaleX = dragScale
                 scaleY = dragScale
@@ -284,34 +323,50 @@ fun StoryViewerContent(
             },
     ) {
         val cornerRadius = RoundedCornerShape((28f + 20f * dismissProgress).dp)
-        val isEmber = story.image == null && !story.video
-        if (isEmber) {
-            EmberBackdrop(story, topText = state.poll != null, modifier = Modifier.fillMaxSize())
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black),
-                contentAlignment = Alignment.Center,
-            ) {
-                BoxWithConstraints(
+        AnimatedContent(
+            targetState = story,
+            contentKey = { it.id },
+            transitionSpec = {
+                if (reduced) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    val dir = transitionDir
+                    (fadeIn(motion.fastEffectsSpec()) + slideInHorizontally(motion.defaultSpatialSpec()) { dir * (it / 8) }) togetherWith
+                        (fadeOut(motion.fastEffectsSpec()) + slideOutHorizontally(motion.defaultSpatialSpec()) { -dir * (it / 10) })
+                }
+            },
+            label = "storyMediaTransition",
+            modifier = Modifier.fillMaxSize(),
+        ) { targetStory ->
+            val isEmber = targetStory.image == null && !targetStory.video
+            if (isEmber) {
+                EmberBackdrop(targetStory, topText = state.poll != null, modifier = Modifier.fillMaxSize())
+            } else {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(9f / 16f)
-                        .clip(cornerRadius)
+                        .fillMaxSize()
                         .background(Color.Black),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    MediaLayer(
-                        state = state,
-                        story = story,
-                        callbacks = callbacks,
-                        modifier = Modifier.fillMaxSize(),
-                        frameWidth = maxWidth,
-                        frameHeight = maxHeight,
-                        cornerRadius = cornerRadius,
-                        blurred = state.media is StoryMediaUi.Loading || state.media is StoryMediaUi.Error,
-                        videoPlayer = videoPlayer,
-                    )
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(9f / 16f)
+                            .clip(cornerRadius)
+                            .background(Color.Black),
+                    ) {
+                        MediaLayer(
+                            state = state,
+                            story = targetStory,
+                            callbacks = callbacks,
+                            modifier = Modifier.fillMaxSize(),
+                            frameWidth = maxWidth,
+                            frameHeight = maxHeight,
+                            cornerRadius = cornerRadius,
+                            blurred = state.media is StoryMediaUi.Loading || state.media is StoryMediaUi.Error,
+                            videoPlayer = videoPlayer,
+                        )
+                    }
                 }
             }
         }
@@ -520,17 +575,27 @@ fun StoryViewerContent(
                     )
                 }
                 val vote = story.vote ?: 0
+                val upvoteTint by animateColorAsState(
+                    targetValue = if (vote > 0) MediaColors.upvote else Color.White,
+                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                    label = "storyUpvoteTint",
+                )
+                val downvoteTint by animateColorAsState(
+                    targetValue = if (vote < 0) MediaColors.downvote else Color.White,
+                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                    label = "storyDownvoteTint",
+                )
                 MediaCircleButton(
                     icon = R.drawable.ic_keyboard_arrow_up,
-                    label = "Upvote, not available on Android",
-                    tint = if (vote > 0) MediaColors.upvote else Color.White,
-                    onClick = callbacks.onUpvoteUnsupported,
+                    label = if (vote > 0) "Remove upvote" else "Upvote",
+                    tint = upvoteTint,
+                    onClick = callbacks.onUpvote,
                 )
                 MediaCircleButton(
                     icon = R.drawable.ic_keyboard_arrow_down,
-                    label = "Downvote, not available on Android",
-                    tint = if (vote < 0) MediaColors.downvote else Color.White,
-                    onClick = callbacks.onDownvoteUnsupported,
+                    label = if (vote < 0) "Remove downvote" else "Downvote",
+                    tint = downvoteTint,
+                    onClick = callbacks.onDownvote,
                 )
             }
         }

@@ -56,5 +56,6 @@ class UnsupportedHandler(
 
 class AuthActions(
     val signOut: () -> Unit = {},
+    val deleteAccount: suspend () -> Result<Unit> = { Result.success(Unit) },
     val exitDemo: () -> Unit = {},
 )

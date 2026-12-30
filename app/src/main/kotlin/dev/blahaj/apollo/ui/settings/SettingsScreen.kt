@@ -25,6 +25,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -81,6 +83,9 @@ fun SettingsScreen() {
     val repo = LocalRepo.current
     val navigator = LocalNavigator.current
     val unsupported = LocalUnsupported.current
+    val snackbar = dev.blahaj.apollo.ui.LocalSnackbar.current
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var deletingAccount by remember { mutableStateOf(false) }
     val auth = LocalAuthActions.current
     val store = rememberSettingsStore()
     val scope = rememberCoroutineScope()
@@ -109,6 +114,60 @@ fun SettingsScreen() {
         else -> SettingsUiState(loading = true, isDemo = repo.isDemo, sync = currentSync)
     }
 
+    if (showDeleteConfirm) {
+        var confirmText by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { if (!deletingAccount) showDeleteConfirm = false },
+            title = { Text("Delete your account?") },
+            text = {
+                Column {
+                    Text(DELETE_ACCOUNT_BODY)
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = confirmText,
+                        onValueChange = { confirmText = it },
+                        label = { Text("Type DELETE to confirm") },
+                        singleLine = true,
+                        enabled = !deletingAccount,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !deletingAccount && confirmText.trim() == "DELETE",
+                    onClick = {
+                        deletingAccount = true
+                        scope.launch {
+                            auth.deleteAccount()
+                                .onSuccess {
+                                    deletingAccount = false
+                                    showDeleteConfirm = false
+                                }
+                                .onFailure { err ->
+                                    deletingAccount = false
+                                    snackbar.show(err.message ?: "Couldn't delete account.")
+                                }
+                        }
+                    },
+                ) {
+                    Text(
+                        if (deletingAccount) "Deleting..." else "Delete account",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !deletingAccount,
+                    onClick = { showDeleteConfirm = false },
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
     SettingsContent(
         state = uiState,
         onBack = { navigator.back() },
@@ -128,10 +187,11 @@ fun SettingsScreen() {
             if (repo.isDemo) auth.exitDemo() else auth.signOut()
         },
         onDeleteAccount = {
-            unsupported.show(
-                "Deleting your account",
-                "Delete your account in the iPhone app.",
-            )
+            if (repo.isDemo) {
+                snackbar.show("Account deletion is disabled in demo mode.")
+            } else {
+                showDeleteConfirm = true
+            }
         },
         onRetry = { scope.launch { repo.refresh() } },
     )
@@ -161,7 +221,7 @@ fun SettingsContent(
     if (showSignOut) {
         ConfirmDialog(
             title = "Sign out?",
-            body = "This removes the session from this phone. It stays active on the server until you sign out in the iPhone app.",
+            body = SIGN_OUT_BODY,
             confirm = "Sign out",
             destructive = true,
             onConfirm = {
@@ -377,8 +437,6 @@ fun SettingsContent(
                                     androidx.compose.material3.LocalContentColor provides scheme.error,
                                 ) {
                                     Text("Delete account", color = scheme.error)
-                                    Spacer(Modifier.width(6.dp))
-                                    UnsupportedIcon()
                                 }
                             }
                         }

@@ -77,7 +77,7 @@ import dev.blahaj.apollo.ui.components.SearchField
 import dev.blahaj.apollo.ui.components.SectionHeader
 import dev.blahaj.apollo.ui.components.SegIcon
 import dev.blahaj.apollo.ui.components.SegItem
-import dev.blahaj.apollo.ui.components.UnsupportedIcon
+import dev.blahaj.apollo.ui.settings.PhoneSheet
 import dev.blahaj.apollo.ui.events.serverText
 import dev.blahaj.apollo.ui.nav.Route
 import dev.blahaj.apollo.ui.theme.Space
@@ -115,6 +115,7 @@ fun FindFriendsScreen() {
     val sync by repo.sync.collectAsStateWithLifecycle()
 
     var query by rememberSaveable { mutableStateOf("") }
+    var showPhoneSheet by remember { mutableStateOf(false) }
     var hiddenRequests by remember { mutableStateOf(setOf<String>()) }
     var optimisticRequests by remember { mutableStateOf(setOf<String>()) }
     var cancelledRequests by remember { mutableStateOf(setOf<String>()) }
@@ -246,6 +247,14 @@ fun FindFriendsScreen() {
         else -> FindFriendsUiState(query = query, loading = true, sync = currentSync, isDemo = repo.isDemo)
     }
 
+    if (showPhoneSheet) {
+        PhoneSheet(
+            repo = repo,
+            onMessage = { snackbar.show(it) },
+            onDismiss = { showPhoneSheet = false },
+        )
+    }
+
     FindFriendsContent(
         state = uiState,
         onQuery = { query = it },
@@ -258,12 +267,7 @@ fun FindFriendsScreen() {
         onBack = { navigator.back() },
         onProfile = { navigator.go(Route.Profile(it)) },
         onShareHandle = { person -> shareHandle(context, person) },
-        onInviteContacts = {
-            unsupported.show(
-                "Contact invites",
-                "Contact invites aren't available on Android yet. Share your handle instead.",
-            )
-        },
+        onInviteContacts = { showPhoneSheet = true },
     )
 }
 
@@ -354,23 +358,24 @@ fun FindFriendsContent(
                     contentPadding = PaddingValues(bottom = Space.toolbarClearance + navBottom),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    if (requests.isNotEmpty()) {
-                        item { SectionHeader(title = "Friend requests") }
-                        items(requests, key = { "req-${it.id}" }) { person ->
-                            RequestRow(
-                                person = person,
-                                onAccept = { onAccept(person) },
-                                onDecline = { onDecline(person) },
-                            )
-                        }
-                    }
-                    if (outgoing.isNotEmpty()) {
-                        item { SectionHeader(title = "Sent") }
-                        itemsIndexed(outgoing, key = { _, person -> "sent-${person.id}" }) { _, person ->
-                            SentRow(person = person, onCancel = { onCancel(person) })
-                        }
-                    }
                     if (trimmed.isEmpty()) {
+                        if (requests.isNotEmpty()) {
+                            item { SectionHeader(title = "Friend requests") }
+                            items(requests, key = { "req-${it.id}" }) { person ->
+                                RequestRow(
+                                    person = person,
+                                    onAccept = { onAccept(person) },
+                                    onDecline = { onDecline(person) },
+                                    onProfile = { onProfile(person.id) },
+                                )
+                            }
+                        }
+                        if (outgoing.isNotEmpty()) {
+                            item { SectionHeader(title = "Sent") }
+                            itemsIndexed(outgoing, key = { _, person -> "sent-${person.id}" }) { _, person ->
+                                SentRow(person = person, onCancel = { onCancel(person) })
+                            }
+                        }
                         item {
                             SegItem(
                                 index = 0,
@@ -413,30 +418,60 @@ fun FindFriendsContent(
                                         title = "Invite contacts",
                                         supporting = "Not available on Android yet",
                                         leading = { SegIcon(R.drawable.ic_person_add) },
-                                        trailing = { UnsupportedIcon() },
+                                        
                                         onClick = onInviteContacts,
                                     )
                                 }
                             }
                         }
                     }
-                    if (state.suggestions.isNotEmpty()) {
-                        item { SectionHeader(title = "Suggested for you") }
-                        items(state.suggestions, key = { "sug-${it.person.id}" }) { suggestion ->
-                            val person = suggestion.person
-                            SuggestionRow(
-                                person = person,
-                                supporting = suggestionSupporting(person, suggestion.mutualCount),
-                                requested = person.id in state.requestedIds,
-                                onAdd = { onAdd(person) },
-                                onCancel = { onCancel(person) },
-                                onOpen = { onProfile(person.id) },
+                    val searchResults = if (trimmed.isEmpty()) {
+                        state.suggestions
+                    } else {
+                        val matchingIncoming = requests.filter {
+                            it.name.contains(trimmed, ignoreCase = true) ||
+                                it.username.contains(trimmed.removePrefix("@"), ignoreCase = true)
+                        }
+                        buildList {
+                            addAll(state.suggestions)
+                            matchingIncoming.forEach { req ->
+                                if (none { it.person.id == req.id }) {
+                                    add(DiscoverPerson(req, null))
+                                }
+                            }
+                        }
+                    }
+                    val incomingIds = requests.map { it.id }.toSet()
+                    if (searchResults.isNotEmpty()) {
+                        item {
+                            SectionHeader(
+                                title = if (trimmed.isEmpty()) "Suggested for you" else "Results",
                             )
+                        }
+                        items(searchResults, key = { "sug-${it.person.id}" }) { suggestion ->
+                            val person = suggestion.person
+                            if (trimmed.isNotEmpty() && person.id in incomingIds) {
+                                RequestRow(
+                                    person = person,
+                                    onAccept = { onAccept(person) },
+                                    onDecline = { onDecline(person) },
+                                    onProfile = { onProfile(person.id) },
+                                )
+                            } else {
+                                SuggestionRow(
+                                    person = person,
+                                    supporting = suggestionSupporting(person, suggestion.mutualCount),
+                                    requested = person.id in state.requestedIds,
+                                    onAdd = { onAdd(person) },
+                                    onCancel = { onCancel(person) },
+                                    onOpen = { onProfile(person.id) },
+                                )
+                            }
                         }
                     }
                     if (state.discovering) {
                         item { CenterLoading(modifier = Modifier.fillMaxWidth().padding(24.dp)) }
-                    } else if (state.suggestions.isEmpty()) {
+                    } else if (searchResults.isEmpty()) {
                         item {
                             if (trimmed.isNotEmpty()) {
                                 EmptyState(

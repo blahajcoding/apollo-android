@@ -15,4 +15,5 @@ data class AppSettings(
     val showScores: Boolean = true,
     val storyFilter: StoryFilter = StoryFilter.All,
     val storySort: StorySort = StorySort.Recent,
+    val giphyApiKey: String = "",
 )
