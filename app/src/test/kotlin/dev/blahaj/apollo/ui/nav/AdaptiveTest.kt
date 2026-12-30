@@ -30,6 +30,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.blahaj.apollo.ScreenshotTest
 import dev.blahaj.apollo.data.AppGraph
@@ -188,6 +191,53 @@ class AdaptiveTest : ScreenshotTest() {
         val field = message.fetchSemanticsNode().boundsInRoot
         assertTrue("$list", list.right <= hinge.left)
         assertTrue("$field", field.left >= hinge.right)
+    }
+
+    private fun cutout(left: Int = 0, right: Int = 0) {
+        val insets = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(left, 0, right, 0)).build()
+        compose.runOnUiThread { ViewCompat.dispatchApplyWindowInsets(compose.activity.window.decorView, insets) }
+        compose.waitForIdle()
+    }
+
+    /** A phone turned sideways has its camera at one side. Only what touches that side makes room for it. */
+    @Test
+    @Config(qualifiers = TABLET)
+    fun onlyThePaneAtTheCutoutMakesRoomForIt() {
+        start()
+        row("Weekend Crew").performClick()
+        compose.waitForIdle()
+        fun list() = row("Weekend Crew").fetchSemanticsNode().boundsInRoot
+        fun field() = message.fetchSemanticsNode().boundsInRoot
+        val list = list()
+        val field = field()
+
+        cutout(left = 100)
+        save("cutout_left")
+        assertEquals("list", list.translate(100f, 0f), list())
+        assertEquals("chat", field.left + 100f, field().left)
+        assertEquals("chat", field.right, field().right)
+
+        cutout(right = 100)
+        save("cutout_right")
+        assertEquals("list", list, list())
+        assertEquals("chat", field.left, field().left)
+        assertEquals("chat", field.right - 100f, field().right)
+    }
+
+    @Test
+    @Config(qualifiers = FOLDABLE)
+    fun besideARailOnePaneOnlyMakesRoomForACutoutAtItsOwnSide() {
+        start()
+        val list = row("Weekend Crew").fetchSemanticsNode().boundsInRoot
+        cutout(left = 100)
+        save("cutout_one_pane")
+        val left = row("Weekend Crew").fetchSemanticsNode().boundsInRoot
+        assertEquals(list.left + 100f, left.left)
+        assertEquals(list.right, left.right)
+        cutout(right = 100)
+        val right = row("Weekend Crew").fetchSemanticsNode().boundsInRoot
+        assertEquals(list.left, right.left)
+        assertEquals(list.right - 100f, right.right)
     }
 
     /** Unfolding recreates the activity, so what was typed goes through saved state into a different layout. */

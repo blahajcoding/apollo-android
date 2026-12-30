@@ -381,6 +381,7 @@ private fun SignedInNav(
                     TwoPane(
                         split = split,
                         hinge = layout.hinge,
+                        hasRail = layout.rail,
                         rail = {
                             if (layout.rail) {
                                 AppRail(

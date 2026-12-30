@@ -8,8 +8,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,11 +72,12 @@ private val LIST_WIDTH = 360.dp
 private val WIDE_LIST_WIDTH = 412.dp
 private val WIDE_WINDOW = 1200.dp
 
-/** [rail], then [list], then [detail] while [split]. Both panes stay clear of [hinge]. */
+/** [rail] if [hasRail], then [list], then [detail] while [split]. Both panes stay clear of [hinge]. */
 @Composable
 internal fun TwoPane(
     split: Boolean,
     hinge: Rect?,
+    hasRail: Boolean,
     rail: @Composable () -> Unit,
     list: @Composable BoxScope.() -> Unit,
     detail: @Composable () -> Unit,
@@ -84,12 +90,20 @@ internal fun TwoPane(
     )
     val shown = split || amount > 0f
     val line = MaterialTheme.colorScheme.outlineVariant
+    // The camera cutout or the system buttons at one side only concern the pane that touches that side.
+    val sides = WindowInsets.safeDrawing
+    val listInsets = when {
+        hasRail && shown -> sides.only(WindowInsetsSides.Horizontal)
+        hasRail -> sides.only(WindowInsetsSides.Start)
+        shown -> sides.only(WindowInsetsSides.End)
+        else -> WindowInsets()
+    }
     Layout(
         contents = listOf(
             { Box { rail() } },
-            { Box(Modifier.clipToBounds()) { list() } },
+            { Box(Modifier.clipToBounds().consumeWindowInsets(listInsets)) { list() } },
             { if (shown) Box(Modifier.background(line)) },
-            { if (shown) Box(Modifier.clipToBounds()) { detail() } },
+            { if (shown) Box(Modifier.clipToBounds().consumeWindowInsets(sides.only(WindowInsetsSides.Start))) { detail() } },
         ),
         modifier = modifier.fillMaxSize(),
     ) { (rails, lists, gaps, details), constraints ->
