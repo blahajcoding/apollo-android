@@ -214,9 +214,9 @@ class ProfileBehaviorTest : ScreenshotTest() {
         compose.onNodeWithContentDescription("Old pin").performScrollTo().performClick()
         compose.waitForIdle()
         val route = nav.routes.last() as Route.StoryViewer
-        assertEquals("profile-user-me", route.source)
+        assertEquals("profile-pins-user-me", route.source)
         assertEquals("expired-pin", route.storyId)
-        val passed = StoryViewerSource.get("profile-user-me")
+        val passed = StoryViewerSource.get("profile-pins-user-me")
         assertNotNull(passed)
         assertTrue(passed!!.any { it.id == "expired-pin" })
     }

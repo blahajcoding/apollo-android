@@ -19,6 +19,7 @@ The section of a version becomes its release notes, which the app shows before u
 - Friend requests are no longer pinned above results while actively searching for people
 - Modal bottom sheets (including New chat) now use a single coherent Material 3 bottom sheet layout without the extra top gap or redundant close button
 - Camera and other vertically-opening popups now preview and dismiss downwards during predictive back gestures
+- Fixed story viewer leaking into the general stories feed when viewing pinned stories, profile stories, or stories shared in chat
 - Fixed message reply wire format (replyTo) and view-once photo wire format (base64 JPEG snap)
 
 ## 0.1.2

@@ -180,6 +180,28 @@ fun mergeStorySources(stateStories: List<Story>, sourceStories: List<Story>): Li
     return merged.values.toList()
 }
 
+/**
+ * Resolves the stories visible to the viewer for [source].
+ * - "home" (or blank) uses the full stories feed.
+ * - Any scoped source (e.g. chat card, profile pins, profile active stories) stays strictly within
+ *   [sourceStories] while refreshing matching ids from [stateStories] so live vote/viewed state updates.
+ */
+fun resolveViewerStories(
+    source: String,
+    stateStories: List<Story>,
+    sourceStories: List<Story>,
+    requestedStoryId: String? = null,
+): List<Story> {
+    if (source.isBlank() || source == "home") {
+        return mergeStorySources(stateStories, sourceStories)
+    }
+    val stateById = stateStories.associateBy { it.id }
+    if (sourceStories.isNotEmpty()) {
+        return sourceStories.map { stateById[it.id] ?: it }
+    }
+    return requestedStoryId?.let { id -> stateById[id]?.let(::listOf) }.orEmpty()
+}
+
 /** Merge /poll results without wiping a known choice when the server omits it. */
 fun mergePollResult(current: PollUi?, result: StoryPollReadResult): PollUi? {
     val base = current ?: return null

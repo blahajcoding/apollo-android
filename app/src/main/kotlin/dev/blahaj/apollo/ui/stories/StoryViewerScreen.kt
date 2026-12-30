@@ -95,8 +95,8 @@ internal fun StoryViewerScreenInternal(
     val sourceStories = remember(source, appState?.stories) {
         if (source.isNotBlank()) StoryViewerSource.get(source).orEmpty() else emptyList()
     }
-    val stories = remember(stateStories, sourceStories) {
-        mergeStorySources(stateStories, sourceStories)
+    val stories = remember(source, stateStories, sourceStories, storyId) {
+        resolveViewerStories(source, stateStories, sourceStories, requestedStoryId = storyId)
     }
 
     var currentAuthorId by rememberSaveable(authorId, storyId) { mutableStateOf(authorId) }

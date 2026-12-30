@@ -296,7 +296,8 @@ fun StoryViewerContent(
         val reduced = reducedMotion()
         val motion = MaterialTheme.motionScheme
         AnimatedContent(
-            targetState = story.id,
+            targetState = story,
+            contentKey = { it.id },
             transitionSpec = {
                 if (reduced) {
                     EnterTransition.None togetherWith ExitTransition.None
@@ -307,10 +308,10 @@ fun StoryViewerContent(
             },
             label = "storyMediaTransition",
             modifier = Modifier.fillMaxSize(),
-        ) {
-            val isEmber = story.image == null && !story.video
+        ) { targetStory ->
+            val isEmber = targetStory.image == null && !targetStory.video
             if (isEmber) {
-                EmberBackdrop(story, topText = state.poll != null, modifier = Modifier.fillMaxSize())
+                EmberBackdrop(targetStory, topText = state.poll != null, modifier = Modifier.fillMaxSize())
             } else {
                 Box(
                     modifier = Modifier
@@ -327,7 +328,7 @@ fun StoryViewerContent(
                     ) {
                         MediaLayer(
                             state = state,
-                            story = story,
+                            story = targetStory,
                             callbacks = callbacks,
                             modifier = Modifier.fillMaxSize(),
                             frameWidth = maxWidth,

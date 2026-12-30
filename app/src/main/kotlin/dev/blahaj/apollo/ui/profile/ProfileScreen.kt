@@ -336,9 +336,13 @@ fun ProfileScreen(userId: String, isTab: Boolean = false, isCard: Boolean = fals
         onFindFriends = { navigator.go(Route.FindFriends) },
         onMention = { id -> if (id != userId) navigator.go(Route.Profile(id)) },
         onStory = { storyId ->
-            val sourceKey = "profile-$userId"
-            val stories = (detail?.stories.orEmpty() + detail?.pins.orEmpty()).distinctBy { it.id }
-            StoryViewerSource.put(sourceKey, stories)
+            val sourceKey = "profile-stories-$userId"
+            StoryViewerSource.put(sourceKey, detail?.stories.orEmpty())
+            navigator.go(Route.StoryViewer(authorId = userId, storyId = storyId, source = sourceKey))
+        },
+        onPinnedStory = { storyId ->
+            val sourceKey = "profile-pins-$userId"
+            StoryViewerSource.put(sourceKey, detail?.pins.orEmpty())
             navigator.go(Route.StoryViewer(authorId = userId, storyId = storyId, source = sourceKey))
         },
         onReport = {
@@ -378,6 +382,7 @@ fun ProfileContent(
     onFindFriends: () -> Unit = {},
     onMention: (String) -> Unit = {},
     onStory: (String) -> Unit = {},
+    onPinnedStory: (String) -> Unit = onStory,
     onReport: () -> Unit = {},
     onBlock: () -> Unit = {},
 ) {
@@ -414,6 +419,7 @@ fun ProfileContent(
                 onFindFriends = onFindFriends,
                 onMention = onMention,
                 onStory = onStory,
+                onPinnedStory = onPinnedStory,
                 onReport = onReport,
                 onBlock = onBlock,
             )
@@ -438,6 +444,7 @@ private fun ProfileBody(
     onFindFriends: () -> Unit,
     onMention: (String) -> Unit,
     onStory: (String) -> Unit,
+    onPinnedStory: (String) -> Unit = onStory,
     onReport: () -> Unit,
     onBlock: () -> Unit,
 ) {
@@ -610,7 +617,7 @@ private fun ProfileBody(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         row.forEach { story ->
-                            StoryThumb(story = story, onClick = { onStory(story.id) })
+                            StoryThumb(story = story, onClick = { onPinnedStory(story.id) })
                         }
                     }
                 }
