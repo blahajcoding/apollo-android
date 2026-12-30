@@ -45,7 +45,7 @@ class StoryPosterTest {
         val repo = repo()
         val draft = photoDraft()
         repo.blankId = true
-        val missing = StoryPoster.post(repo, draft) { byteArrayOf(1, 2, 3) }
+        val missing = StoryPoster.post(repo, draft) { StoryMedia(byteArrayOf(1, 2, 3)) }
         assertTrue(missing.isFailure)
         assertEquals("Apollo didn't return a story id.", missing.exceptionOrNull()?.message)
 
@@ -53,7 +53,7 @@ class StoryPosterTest {
         var bakes = 0
         val success = StoryPoster.post(repo, draft) {
             bakes += 1
-            byteArrayOf(1, 2, 3)
+            StoryMedia(byteArrayOf(1, 2, 3))
         }
         assertTrue(success.isSuccess)
         assertTrue(success.getOrThrow().isNotBlank())
@@ -73,11 +73,11 @@ class StoryPosterTest {
         val repo = repo()
         val draft = photoDraft()
         repo.fail = true
-        val first = StoryPoster.post(repo, draft) { byteArrayOf(4, 5) }
+        val first = StoryPoster.post(repo, draft) { StoryMedia(byteArrayOf(4, 5)) }
         assertTrue(first.isFailure)
         assertEquals("Network down", first.exceptionOrNull()?.message)
         repo.fail = false
-        val second = StoryPoster.post(repo, draft) { byteArrayOf(4, 5) }
+        val second = StoryPoster.post(repo, draft) { StoryMedia(byteArrayOf(4, 5)) }
         assertTrue(second.isSuccess)
         assertEquals(2, repo.calls.size)
         assertEquals("client-xyz", repo.calls[0].clientID)
@@ -132,9 +132,9 @@ class StoryPosterTest {
         val before = repo.mine().map { it.id }
         val public = photoDraft().copy(isPublic = true)
         val attempt = StoryPoster.firstAttempt(repo, public)
-        assertTrue(StoryPoster.postOrRecover(repo, public, null) { byteArrayOf(1) }.isFailure)
+        assertTrue(StoryPoster.postOrRecover(repo, public, null) { StoryMedia(byteArrayOf(1)) }.isFailure)
 
-        val posted = StoryPoster.postOrRecover(repo, public.copy(isPublic = false), attempt) { byteArrayOf(1) }.getOrThrow()
+        val posted = StoryPoster.postOrRecover(repo, public.copy(isPublic = false), attempt) { StoryMedia(byteArrayOf(1)) }.getOrThrow()
         assertEquals(1, repo.creates)
         val mine = repo.mine().single { it.id !in before }
         assertEquals(posted.id, mine.id)
@@ -147,8 +147,8 @@ class StoryPosterTest {
         val repo = LostReplyRepo(DemoApolloRepository(CoroutineScope(Dispatchers.Unconfined), clock = { 1_800_000_000L }))
         val draft = photoDraft()
         val attempt = StoryPoster.firstAttempt(repo, draft)
-        StoryPoster.postOrRecover(repo, draft, null) { byteArrayOf(1) }
-        val posted = StoryPoster.postOrRecover(repo, draft.copy(poll = null), attempt) { byteArrayOf(1) }.getOrThrow()
+        StoryPoster.postOrRecover(repo, draft, null) { StoryMedia(byteArrayOf(1)) }
+        val posted = StoryPoster.postOrRecover(repo, draft.copy(poll = null), attempt) { StoryMedia(byteArrayOf(1)) }.getOrThrow()
         assertTrue(posted.olderVersion)
         assertEquals(1, repo.creates)
     }
@@ -157,7 +157,7 @@ class StoryPosterTest {
     fun collaboratorsAreInvitedOnceTheStoryIsUp() = runTest {
         val repo = repo()
         val draft = photoDraft().copy(collaborators = listOf("user-mina", "user-theo"))
-        val id = StoryPoster.post(repo, draft) { byteArrayOf(1) }.getOrThrow()
+        val id = StoryPoster.post(repo, draft) { StoryMedia(byteArrayOf(1)) }.getOrThrow()
         assertNull(StoryPoster.inviteCollaborators(repo, id, draft))
         fun sent() = repo.state.value!!.rooms.flatMap { it.messages }.count { it.storyCard?.id == id }
         assertEquals(2, sent())

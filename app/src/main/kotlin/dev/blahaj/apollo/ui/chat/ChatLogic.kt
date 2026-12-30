@@ -69,10 +69,11 @@ fun mediaKindFor(
     localPhoto: Boolean = false,
 ): MediaKind? = when {
     expired == true -> MediaKind.Photo
+    // A video comes with a still picture of itself.
+    videoDuration != null -> MediaKind.Video
     localPhoto || image != null || snap == true -> MediaKind.Photo
     gifId != null -> MediaKind.Gif
     voiceDuration != null -> MediaKind.Voice
-    videoDuration != null -> MediaKind.Video
     else -> null
 }
 
@@ -105,10 +106,10 @@ fun quotePreview(quote: MessageQuote): String {
     val voice = quote.voiceDuration
     val video = quote.videoDuration
     return when {
+        video != null -> "Video ${formatDuration(video)}"
         quote.image != null -> "Photo"
         quote.gifID != null -> "GIF"
         voice != null -> "Voice message ${formatDuration(voice)}"
-        video != null -> "Video ${formatDuration(video)}"
         else -> "Message"
     }
 }

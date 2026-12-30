@@ -143,4 +143,43 @@ class ConversationsTest {
         assertEquals(listOf(mina.id), repo.state.value!!.blocked.map { it.id })
         assertNull(repo.state.value!!.friends.firstOrNull())
     }
+
+    @Test
+    fun severalThingsArriveInOrderEvenAfterAFailure() = runTest {
+        val repo = repo()
+        val picture = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1)
+        val mp4 = byteArrayOf(0, 0, 0, 16) + "ftypisom".toByteArray() + ByteArray(4)
+        var made = 0
+        val items = listOf(
+            Outgoing(photoJpeg = picture, clientId = "a"),
+            Outgoing(video = VideoToSend(4.0, picture) { made++; PreparedVideo(mp4, picture) }, clientId = "b"),
+            Outgoing(text = "The caption", clientId = "c"),
+        )
+        // The video is refused, so the caption must not overtake it.
+        val normal = server.handler
+        var next = 10L
+        var refuseVideo = true
+        server.handler = { rec ->
+            when {
+                rec.path == "/rooms/r1/video" && refuseVideo -> server.ok(rec, """{"error":"Not now."}""", code = 400)
+                rec.path.startsWith("/rooms/r1") -> server.ok(rec, """{"ok":true,"seq":${next++}}""")
+                else -> normal(rec)
+            }
+        }
+        assertTrue(repo.sendInOrder("r1", items).isFailure)
+        assertEquals(listOf("b", "c"), repo.pendingMessages.value.getValue("r1").map { it.clientId })
+        assertTrue(repo.pendingMessages.value.getValue("r1").all { it.state is PendingStatus.Failed })
+        assertEquals(1, bodies("/rooms/r1").size)
+        refuseVideo = false
+        // Retrying the caption sends the video first.
+        repo.retryPending("r1", "c").getOrThrow()
+        assertTrue(repo.pendingMessages.value.isEmpty())
+        assertEquals(1, made)
+        assertEquals(2, bodies("/rooms/r1/video").distinct().size + bodies("/rooms/r1").size - 1)
+        assertTrue(bodies("/rooms/r1").last()!!.contains("The caption"))
+        val arrived = repo.state.value!!.rooms.single().messages.takeLast(3)
+        assertEquals(listOf(10L, 11L, 12L), arrived.map { it.seq })
+        assertEquals(listOf(null, 4.0, null), arrived.map { it.videoDuration })
+        assertEquals("The caption", arrived.last().text)
+    }
 }

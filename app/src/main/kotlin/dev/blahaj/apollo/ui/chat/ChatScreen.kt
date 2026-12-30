@@ -78,7 +78,6 @@ import androidx.compose.material3.MenuAnchorPosition
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -89,6 +88,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,6 +96,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -152,20 +153,21 @@ import dev.blahaj.apollo.ui.LocalNavigator
 import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.LocalSnackbar
 import dev.blahaj.apollo.ui.LocalUnsupported
-import dev.blahaj.apollo.ui.components.ApolloSheet
 import dev.blahaj.apollo.ui.components.Avatar
 import dev.blahaj.apollo.ui.components.CenterLoading
 import dev.blahaj.apollo.ui.components.ConfirmDialog
 import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.EmptyState
-import dev.blahaj.apollo.ui.components.LabeledField
 import dev.blahaj.apollo.ui.components.OfflineBanner
 import dev.blahaj.apollo.ui.components.UnsupportedIcon
 import dev.blahaj.apollo.ui.home.rememberNow
+import dev.blahaj.apollo.ui.theme.MediaColors
+import dev.blahaj.apollo.ui.video.LocalVideoTools
 import dev.blahaj.apollo.ui.nav.Route
 import java.util.Base64
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -192,7 +194,8 @@ private const val SEARCH_PAGES = 5
 private const val TYPING_REPEAT_MS = 4_000L
 private const val TYPING_IDLE_MS = 5_000L
 
-private data class PhotoDraft(val bytes: ByteArray)
+/** Plays the video of a message. */
+private val LocalOpenVideo = staticCompositionLocalOf<(Long) -> Unit> { {} }
 
 private sealed interface ChatPhotoSource {
     data class Url(val url: String) : ChatPhotoSource
@@ -267,7 +270,9 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     var checked by remember(roomId) { mutableStateOf(false) }
     var loadingEarlier by remember(roomId) { mutableStateOf(false) }
     var historyError by remember(roomId) { mutableStateOf<String?>(null) }
-    var photoDraft by remember { mutableStateOf<PhotoDraft?>(null) }
+    val media = remember(roomId) { mutableStateListOf<MediaDraft>() }
+    var readingMedia by remember(roomId) { mutableStateOf(false) }
+    var mediaReader by remember(roomId) { mutableStateOf<Job?>(null) }
     val reactionOverrides = remember(roomId) { mutableStateMapOf<Long, List<MessageReaction>>() }
     var atEnd by remember(roomId) { mutableStateOf(true) }
     var seenSeq by remember(roomId) { mutableStateOf<Long?>(null) }
@@ -289,18 +294,27 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     var pickingMember by remember(roomId) { mutableStateOf(false) }
     var blocking by remember(roomId) { mutableStateOf<GroupMember?>(null) }
 
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val bytes = encodeChatPhoto(context, uri)
-                if (bytes != null) {
-                    photoDraft = PhotoDraft(bytes)
-                } else {
-                    snackbar.show("Couldn't read that photo. Try another one.")
+    val videoTools = LocalVideoTools.current
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_CHAT_MEDIA)) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        readingMedia = true
+        mediaReader = scope.launch {
+            var unread = 0
+            try {
+                // One at a time, in the order they were picked; full photos are large.
+                for (uri in uris.take(MAX_CHAT_MEDIA - media.size)) {
+                    val item = readMedia(context, videoTools, uri)
+                    if (item != null) media.add(item) else unread++
                 }
+            } finally {
+                readingMedia = false
             }
+            if (unread > 0) snackbar.show(if (unread == 1) "Couldn't open one of them." else "Couldn't open $unread of them.")
         }
     }
+    fun pickMedia() = photoPicker.launch(
+        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo, isOrderedSelection = true),
+    )
 
     LaunchedEffect(roomId) {
         ActiveChatRoom.activate(repo, roomId)
@@ -549,16 +563,14 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         }
     }
 
-    fun sendPhoto(draft: PhotoDraft, caption: String, snap: Boolean) {
-        val clientId = UUID.randomUUID().toString()
+    fun sendMedia(caption: String, viewOnce: Boolean) {
+        val items = outgoingMedia(context, videoTools, media.toList(), caption, viewOnce)
+        media.clear()
         scope.launch {
-            repo.sendMessage(
-                roomId = roomId,
-                text = caption.trim().ifBlank { null },
-                photoJpeg = draft.bytes,
-                snap = snap.takeIf { it },
-                clientId = clientId,
-            ).onFailure { sendFailed(clientId, it) }
+            repo.sendInOrder(roomId, items).onFailure { error ->
+                val waiting = repo.pendingMessages.value[roomId].orEmpty().mapTo(HashSet()) { it.clientId }
+                sendFailed(items.firstOrNull { it.clientId in waiting }?.clientId ?: items.first().clientId, error)
+            }
         }
     }
 
@@ -694,7 +706,11 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     PageBackHandler(enabled = selectedSeq != null) { selectedSeq = null }
     PageBackHandler(enabled = voice.recording.phase != RecordingPhase.Idle) { voice.recording.cancel() }
 
-    CompositionLocalProvider(LocalVoicePlayback provides playback) {
+    val openVideo: (Long) -> Unit = { videoSeq ->
+        playback.pause()
+        if (repo.messageVideoUrl(videoSeq) != null) navigator.go(Route.ChatVideo(videoSeq)) else snackbar.show("Demo videos can't be played")
+    }
+    CompositionLocalProvider(LocalVoicePlayback provides playback, LocalOpenVideo provides openVideo) {
         ChatContent(
             room = room,
             me = currentMe,
@@ -716,7 +732,7 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
             onAttachMenuOpenChange = { attachMenuOpen = it },
             onPickPhoto = {
                 attachMenuOpen = false
-                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                pickMedia()
             },
             onGifUnsupported = {
                 attachMenuOpen = false
@@ -836,98 +852,18 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
             onBlocked = { if (direct) navigator.backToTabs() },
         )
     }
-    photoDraft?.let { draft ->
-        PhotoPreviewSheet(
-            draft = draft,
-            onDismiss = { photoDraft = null },
-            onSend = { caption, snap ->
-                val current = draft
-                photoDraft = null
-                sendPhoto(current, caption, snap)
+    if (media.isNotEmpty() || readingMedia) {
+        MediaPreviewSheet(
+            media = media,
+            loading = readingMedia,
+            onRemove = { media.remove(it) },
+            onAdd = { pickMedia() },
+            onDismiss = {
+                mediaReader?.cancel()
+                media.clear()
             },
+            onSend = ::sendMedia,
         )
-    }
-}
-
-@Composable
-private fun PhotoPreviewSheet(
-    draft: PhotoDraft,
-    onDismiss: () -> Unit,
-    onSend: (caption: String, snap: Boolean) -> Unit,
-) {
-    var caption by rememberSaveable { mutableStateOf("") }
-    var viewOnce by rememberSaveable { mutableStateOf(false) }
-    val scheme = MaterialTheme.colorScheme
-    var preview by remember(draft) { mutableStateOf<Bitmap?>(null) }
-    var previewFailed by remember(draft) { mutableStateOf(false) }
-    LaunchedEffect(draft) {
-        val bitmap = decodeChatPhoto(draft.bytes, maxEdge = 1080)
-        if (bitmap != null) {
-            preview = bitmap
-        } else {
-            previewFailed = true
-        }
-    }
-    ApolloSheet(
-        title = "Photo",
-        onDismiss = onDismiss,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(240.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(scheme.surfaceContainerHighest),
-            contentAlignment = Alignment.Center,
-        ) {
-            val image = preview
-            when {
-                image != null -> Image(
-                    bitmap = image.asImageBitmap(),
-                    contentDescription = "Selected photo",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                previewFailed -> Text(
-                    text = "Couldn't show this photo.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.error,
-                )
-                else -> CenterLoading()
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        LabeledField(
-            label = "Caption",
-            value = caption,
-            onValueChange = { caption = it },
-            placeholder = "Add a caption",
-            singleLine = true,
-        )
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("View once", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = "The photo disappears after it's opened.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                )
-            }
-            Switch(checked = viewOnce, onCheckedChange = { viewOnce = it })
-        }
-        Spacer(Modifier.height(16.dp))
-        Button(
-            shapes = ButtonDefaults.shapes(),
-            onClick = { onSend(caption, viewOnce) },
-            enabled = preview != null && !previewFailed,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("Send")
-        }
     }
 }
 
@@ -1606,6 +1542,9 @@ private data class BubbleSpec(
     val card: StoryCardUi? = null,
     val edited: Boolean = false,
     val voice: VoiceSource? = null,
+    /** The message whose video can be played; a video on its way has none yet. */
+    val videoSeq: Long? = null,
+    val sending: Boolean = false,
 )
 
 private fun bubbleSpecFor(message: Message, reactions: List<MessageReaction>, photoUrl: String? = null): BubbleSpec = BubbleSpec(
@@ -1623,6 +1562,7 @@ private fun bubbleSpecFor(message: Message, reactions: List<MessageReaction>, ph
     reactions = reactions,
     edited = (message.editCount ?: 0) > 0,
     voice = message.voiceDuration?.let { VoiceSource("m-${message.seq}", message.seq) },
+    videoSeq = message.videoDuration?.let { message.seq },
     // A snap is only for the person who opens it, so its photo is never downloaded here.
     photoSource = photoSourceFor(message.image)
         ?: photoUrl?.takeIf { message.image != null && message.snap != true }?.let { ChatPhotoSource.Url(it) },
@@ -1634,7 +1574,9 @@ private fun pendingBubbleSpecFor(pending: PendingMessage): BubbleSpec = BubbleSp
     gifId = pending.gifId,
     snap = pending.snap,
     reply = pending.reply,
-    photoSource = pending.photoJpeg?.let { ChatPhotoSource.Bytes(it) },
+    videoDuration = pending.video?.seconds,
+    sending = pending.state == PendingStatus.Sending,
+    photoSource = (pending.photoJpeg ?: pending.video?.poster)?.let { ChatPhotoSource.Bytes(it) },
     voiceDuration = pending.voiceSeconds,
     voice = pending.voice?.let { VoiceSource("p-${pending.clientId}", null, it) },
 )
@@ -2062,6 +2004,9 @@ private fun BubbleContent(
         if (mediaKind == MediaKind.Voice && spec.voice != null) {
             VoiceMessage(spec.voice, spec.voiceDuration ?: 0.0, contentColor, container, onLongPress)
             if (!spec.text.isNullOrBlank()) Spacer(Modifier.height(6.dp))
+        } else if (mediaKind == MediaKind.Video) {
+            VideoTile(spec, onLongPress)
+            if (!spec.text.isNullOrBlank()) Spacer(Modifier.height(6.dp))
         } else if (mediaKind != null) {
             MediaTile(
                 kind = mediaKind,
@@ -2116,6 +2061,43 @@ private fun ReplyQuoteBox(
     }
 }
 
+/** A still of the video; a tap plays it over the whole screen. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun VideoTile(spec: BubbleSpec, onLongPress: (() -> Unit)?) {
+    val open = LocalOpenVideo.current
+    val haptics = LocalHapticFeedback.current
+    val seconds = spec.videoDuration ?: 0.0
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .combinedClickable(
+                enabled = spec.videoSeq != null,
+                role = Role.Button,
+                onClickLabel = "Play",
+                onLongClickLabel = "Open message actions",
+                onLongClick = onLongPress?.let {
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        it()
+                    }
+                },
+                onClick = { spec.videoSeq?.let(open) },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        MediaTile(MediaKind.Video, mediaTileLabel(MediaKind.Video, null, seconds, null, null), spec.photoSource)
+        if (spec.sending) {
+            Box(Modifier.size(56.dp).background(MediaColors.control, CircleShape), Alignment.Center) {
+                LoadingIndicator(color = Color.White, modifier = Modifier.size(40.dp).semantics { contentDescription = "Sending" })
+            }
+        } else {
+            PlayBadge()
+        }
+        DurationChip(seconds, Modifier.align(Alignment.BottomStart).padding(8.dp).clearAndSetSemantics { })
+    }
+}
+
 @Composable
 private fun MediaTile(
     kind: MediaKind,
@@ -2145,11 +2127,13 @@ private fun MediaTile(
     ) {
         val local = decoded
         when {
+            // Its play sign says enough.
+            kind == MediaKind.Video && (photoSource == null || failed) -> Unit
             photoSource == null || failed -> MediaFallback(kind = kind, label = label)
             photoSource is ChatPhotoSource.Url -> {
                 var urlFailed by remember(photoSource.url) { mutableStateOf(false) }
                 if (urlFailed) {
-                    MediaFallback(kind = kind, label = label)
+                    if (kind != MediaKind.Video) MediaFallback(kind = kind, label = label)
                 } else {
                     AsyncImage(
                         model = photoSource.url,
@@ -2610,7 +2594,7 @@ fun ChatAttachMenuPanel(
         DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
             DropdownMenuItem(
                 onClick = onPhoto,
-                text = { Text("Photo") },
+                text = { Text("Photo or video") },
                 shape = MenuDefaults.itemShape(0, 3).shape,
                 leadingIcon = { Icon(painterResource(R.drawable.ic_image), contentDescription = null) },
             )

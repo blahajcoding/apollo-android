@@ -1,5 +1,6 @@
 package dev.blahaj.apollo.ui.nav
 
+import dev.blahaj.apollo.ui.video.ChatVideoScreen
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -266,7 +267,7 @@ private fun SignedInNav(
     }
 
     when (backStack.lastOrNull()) {
-        is Route.StoryViewer, Route.Camera, Route.TextStory, is Route.PhotoEditor -> SystemBarIcons(whiteStatus = true, whiteNavigation = true)
+        is Route.StoryViewer, Route.Camera, Route.TextStory, is Route.PhotoEditor, is Route.ChatVideo -> SystemBarIcons(whiteStatus = true, whiteNavigation = true)
         else -> Unit
     }
 
@@ -346,6 +347,7 @@ private fun SignedInNav(
                     Route.Camera -> CameraScreen()
                     Route.TextStory -> TextStoryScreen()
                     is Route.PhotoEditor -> PhotoEditorScreen(route.draftId)
+                    is Route.ChatVideo -> ChatVideoScreen(route.seq)
                 }
             }
             AppSnackbarHost(
@@ -371,7 +373,7 @@ private fun SignedInNav(
 }
 
 private fun pageMotion(route: Route): PageMotion = when (route) {
-    Route.Settings, is Route.Calendar, is Route.NewEvent, is Route.EventDetail, Route.Camera, Route.TextStory -> PageMotion.Rise
+    Route.Settings, is Route.Calendar, is Route.NewEvent, is Route.EventDetail, Route.Camera, Route.TextStory, is Route.ChatVideo -> PageMotion.Rise
     is Route.StoryViewer -> PageMotion.Zoom
     else -> PageMotion.Slide
 }

@@ -152,6 +152,8 @@ class FakeApolloRepository(
 
     override suspend fun sendVoice(roomId: String, audio: ByteArray, seconds: Double, clientId: String): Result<Long?> = Result.success(1L)
 
+    override suspend fun sendInOrder(roomId: String, items: List<dev.blahaj.apollo.data.Outgoing>): Result<Unit> = Result.success(Unit)
+
     override suspend fun getVoice(seq: Long): Result<ByteArray> = Result.success(ByteArray(0))
 
     override suspend fun retryPending(roomId: String, clientId: String): Result<Long?> = Result.success(1L)

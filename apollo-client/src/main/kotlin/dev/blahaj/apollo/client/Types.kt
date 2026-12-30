@@ -181,6 +181,10 @@ const val MUTED_FOREVER = -1L
 /** iOS stops recording a voice message here. */
 const val MAX_VOICE_SECONDS = 60
 internal const val MAX_VOICE_BYTES = 2 * 1024 * 1024
+const val MAX_CHAT_VIDEO_SECONDS = 60
+const val MAX_CHAT_VIDEO_BYTES = 8_000_000
+const val MAX_STORY_VIDEO_SECONDS = 10
+const val MAX_STORY_VIDEO_BYTES = 5_000_000
 
 @Serializable
 data class Room(
@@ -465,6 +469,8 @@ data class StoryPollInput(
 @Serializable
 data class CreateStoryOptions(
     val photo: String? = null,
+    /** A finished H.264 MP4 in base64; [photo] is then its still picture. */
+    val video: String? = null,
     val text: String? = null,
     val isPublic: Boolean? = null,
     val clientID: String? = null,

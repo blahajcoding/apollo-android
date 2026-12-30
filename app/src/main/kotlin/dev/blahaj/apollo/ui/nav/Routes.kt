@@ -61,6 +61,9 @@ sealed interface Route : NavKey {
 
     @Serializable
     data class PhotoEditor(val draftId: String) : Route
+
+    @Serializable
+    data class ChatVideo(val seq: Long) : Route
 }
 
 enum class Tab { Chats, Events, Search, You }

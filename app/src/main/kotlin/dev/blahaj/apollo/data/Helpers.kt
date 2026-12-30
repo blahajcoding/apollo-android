@@ -106,10 +106,10 @@ fun roomPreview(room: Room, me: UserProfile?): String {
     val text = message.text
     val body = when {
         !text.isNullOrBlank() -> text.trim()
+        message.videoDuration != null -> "Video"
         message.image != null || message.snap == true -> "Photo"
         message.gifID != null -> "GIF"
         message.voiceDuration != null -> "Voice message"
-        message.videoDuration != null -> "Video"
         else -> "Message"
     }
     if (message.blast == true) return "Blast to friends · $body"

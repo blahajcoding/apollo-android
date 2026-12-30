@@ -53,11 +53,26 @@ data class DraftLayout(
     val option: Int = 0,
 )
 
+/** The moving background; the draft's background image is then a still picture of it. */
+@Serializable
+data class DraftVideo(
+    val source: String,
+    val durationMs: Long,
+    val width: Int,
+    val height: Int,
+    val startMs: Long = 0,
+    val endMs: Long = durationMs,
+    val muted: Boolean = false,
+    /** The part was chosen by hand. */
+    val trimmed: Boolean = false,
+)
+
 @Serializable
 data class StoryDraft(
     val id: String,
     val clientId: String = id,
     val backgroundImagePath: String? = null,
+    val video: DraftVideo? = null,
     val backgroundExifRotation: Int = 0,
     val backgroundMirrored: Boolean = false,
     val backgroundZoom: Double = 1.0,

@@ -124,4 +124,25 @@ class ConversationsTest {
         assertEquals(listOf("M", 7L, MUTED_FOREVER, 2L), rooms[0].run { listOf(reminder, pinPriority, mutedUntil, messages.single().editCount) })
         assertEquals(listOf(null, null, null), rooms[1].run { listOf(reminder, pinPriority, mutedUntil) })
     }
+
+    @Test
+    fun videosGoOutWithTheirPicture() = runBlocking {
+        val video = byteArrayOf(0, 0, 0, 16) + "ftypisom".toByteArray() + ByteArray(4)
+        val still = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1)
+        fun base64(bytes: ByteArray) = java.util.Base64.getEncoder().encodeToString(bytes)
+        reply = """{"ok":true,"seq":21}"""
+        assertEquals(21L, client.sendVideoMessage("ROOM", video, still, clientId = "c1"))
+        assertLast(
+            "/rooms/room/video",
+            """{"video":"${base64(video)}","photo":"${base64(still)}","text":"","clientID":"c1","autoRead":false,"requestReceipts":true}""",
+        )
+        assertTrue(runCatching { client.sendVideoMessage("room", video, video) }.isFailure)
+        assertTrue(runCatching { client.sendVideoMessage("room", still + ByteArray(20), still) }.isFailure)
+        assertTrue(runCatching { client.sendVideoMessage("room", video + ByteArray(MAX_CHAT_VIDEO_BYTES), still) }.isFailure)
+        assertTrue(runCatching { client.createStory(CreateStoryOptions(video = "AAAA", text = "Hi")) }.isFailure)
+        assertEquals(1, sent.size)
+        reply = """{"id":"s9"}"""
+        client.createStory(CreateStoryOptions(photo = "AAAA", video = "BBBB", clientID = "c2"))
+        assertLast("/stories", """{"public":false,"clientID":"c2","photo":"AAAA","video":"BBBB","text":""}""")
+    }
 }

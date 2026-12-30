@@ -179,6 +179,26 @@ class DemoApolloRepository(
         seq
     }
 
+    override suspend fun sendInOrder(roomId: String, items: List<Outgoing>): Result<Unit> = resultOf {
+        if (!requireRoom(roomId).canSend) throw IllegalStateException("You can't message this person right now.")
+        items.forEach {
+            addMessage(
+                roomId,
+                Message(
+                    clientID = it.clientId,
+                    seq = nextSeq++,
+                    sender = requireMe().id,
+                    text = it.text,
+                    sent = true,
+                    created = ApolloTime(clock()),
+                    image = (it.photoJpeg ?: it.video?.poster)?.let { bytes -> Base64.getEncoder().encodeToString(bytes) },
+                    snap = it.snap,
+                    videoDuration = it.video?.seconds,
+                ),
+            )
+        }
+    }
+
     override suspend fun getVoice(seq: Long): Result<ByteArray> =
         voices[seq]?.let { Result.success(it) } ?: Result.failure(NoSuchElementException("This demo message has no sound."))
 

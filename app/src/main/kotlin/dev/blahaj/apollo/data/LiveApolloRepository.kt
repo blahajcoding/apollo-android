@@ -396,11 +396,45 @@ class LiveApolloRepository(
         return deliverPending(pending)
     }
 
+    override suspend fun sendInOrder(roomId: String, items: List<Outgoing>): Result<Unit> {
+        val batch = items.first().clientId
+        val waiting = items.map {
+            PendingMessage(
+                clientId = it.clientId,
+                roomId = roomId,
+                text = it.text,
+                photoJpeg = it.photoJpeg,
+                snap = it.snap,
+                video = it.video,
+                batch = batch,
+                createdAt = clock(),
+            )
+        }
+        waiting.forEach(::addPending)
+        return inRepositoryScope { deliverInOrder(waiting) }
+    }
+
+    private suspend fun deliverInOrder(waiting: List<PendingMessage>): Result<Unit> {
+        waiting.forEachIndexed { index, pending ->
+            deliver(pending).onFailure { error ->
+                waiting.drop(index + 1).forEach { later ->
+                    updatePending(later.roomId, later.clientId) { it.copy(state = PendingStatus.Failed(WAITS_BEHIND)) }
+                }
+                return Result.failure(error)
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override fun messageVideoUrl(seq: Long): String = client.messageVideoUrl(seq)
+
     override suspend fun getVoice(seq: Long): Result<ByteArray> = apiCall { client.getVoiceMessage(seq) }
 
     // Runs in the repository scope: leaving the chat screen must not cancel a send halfway.
-    private suspend fun deliverPending(pending: PendingMessage): Result<Long?> = try {
-        scope.async { deliver(pending) }.await()
+    private suspend fun deliverPending(pending: PendingMessage): Result<Long?> = inRepositoryScope { deliver(pending) }
+
+    private suspend fun <T> inRepositoryScope(send: suspend () -> Result<T>): Result<T> = try {
+        scope.async { send() }.await()
     } catch (e: CancellationException) {
         currentCoroutineContext().ensureActive()
         Result.failure(IllegalStateException("You signed out before this was sent."))
@@ -409,7 +443,10 @@ class LiveApolloRepository(
     private suspend fun deliver(pending: PendingMessage): Result<Long?> {
         val result = apiCall {
             if (pending.voice != null) client.sendVoiceMessage(pending.roomId, pending.voice, pending.clientId)
-            else client.sendMessage(
+            else if (pending.video != null) {
+                val ready = pending.video.prepared()
+                client.sendVideoMessage(pending.roomId, ready.mp4, ready.preview, pending.text, pending.clientId)
+            } else client.sendMessage(
                 roomId = pending.roomId,
                 text = pending.text,
                 photoJpeg = pending.photoJpeg,
@@ -445,6 +482,13 @@ class LiveApolloRepository(
         if (pending.state == PendingStatus.Sending) {
             return Result.failure(IllegalStateException("Message is already sending."))
         }
+        if (pending.batch != null) {
+            val together = _pending.value[roomId].orEmpty().filter { it.batch == pending.batch && it.clientId !in delivered }
+            if (together.any { it.state == PendingStatus.Sending }) return Result.failure(IllegalStateException("Message is already sending."))
+            val again = together.map { it.copy(state = PendingStatus.Sending) }
+            again.forEach { retrying -> updatePending(roomId, retrying.clientId) { retrying } }
+            return inRepositoryScope { deliverInOrder(again) }.map { null }
+        }
         val retrying = pending.copy(state = PendingStatus.Sending)
         updatePending(roomId, clientId) { retrying }
         return deliverPending(retrying)
@@ -464,11 +508,12 @@ class LiveApolloRepository(
             text = pending.text,
             sent = true,
             created = ApolloTime(clock()),
-            image = pending.photoJpeg?.let { Base64.getEncoder().encodeToString(it) },
+            image = (pending.photoJpeg ?: pending.video?.poster)?.let { Base64.getEncoder().encodeToString(it) },
             mentions = pending.mentions ?: emptyList(),
             gifID = pending.gifId,
             snap = pending.snap,
             voiceDuration = pending.voiceSeconds,
+            videoDuration = pending.video?.seconds,
             reply = pending.reply,
         )
         _state.update { current ->
@@ -756,5 +801,6 @@ class LiveApolloRepository(
         const val IDLE_POLL_MS = 10_000L
         const val MAX_BACKOFF_MS = 60_000L
         private const val REFRESH_WAIT_MS = 2_500L
+        private const val WAITS_BEHIND = "Waiting for the one before it"
     }
 }

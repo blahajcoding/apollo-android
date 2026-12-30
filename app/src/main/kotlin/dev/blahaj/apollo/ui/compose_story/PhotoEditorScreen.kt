@@ -122,6 +122,16 @@ import dev.blahaj.apollo.ui.components.ButtonLoading
 import dev.blahaj.apollo.ui.components.ConfirmDialog
 import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.MediaIconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.clipToBounds
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import dev.blahaj.apollo.client.MAX_STORY_VIDEO_SECONDS
+import dev.blahaj.apollo.ui.nav.LocalPageOnTop
+import dev.blahaj.apollo.ui.video.LocalVideoTools
+import dev.blahaj.apollo.ui.video.TrimBar
+import dev.blahaj.apollo.ui.video.VideoClip
 import dev.blahaj.apollo.ui.components.SwipeAway
 import dev.blahaj.apollo.ui.nav.Route
 import dev.blahaj.apollo.ui.nav.Tab
@@ -149,6 +159,9 @@ data class EditorState(
     /** Text is being typed over the story, so the tools and the layer it came from are hidden. */
     val typing: Boolean = false,
     val typingLayerId: String? = null,
+    /** The part of the video is being chosen, so the tools are hidden. */
+    val trimming: Boolean = false,
+    val playing: Boolean = false,
 )
 
 class EditorCallbacks(
@@ -176,6 +189,8 @@ class EditorCallbacks(
     val onBringForward: () -> Unit = {},
     val onDeleteSelected: () -> Unit = {},
     val onPollAspect: (Double) -> Unit = {},
+    val onTrim: () -> Unit = {},
+    val onMute: () -> Unit = {},
 )
 
 @Composable
@@ -213,6 +228,16 @@ fun PhotoEditorScreen(draftId: String) {
     var showMusicSheet by remember { mutableStateOf(false) }
     var showMentionSheet by remember { mutableStateOf(false) }
     var typing by remember(draftId) { mutableStateOf<StoryTextState?>(null) }
+    val videoTools = LocalVideoTools.current
+    // A video longer than a story may be starts with choosing its best part.
+    var trim by remember(draftId) {
+        mutableStateOf(draft?.video?.takeIf { it.durationMs > MAX_STORY_VIDEO_SECONDS * 1000L + 500 && !it.trimmed }?.let { it.startMs to it.endMs })
+    }
+    var visible by remember { mutableStateOf(true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { visible = true }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { visible = false }
+    // Converting a video takes seconds; trying again with the same draft must not repeat it.
+    val baked = remember(draftId) { object { var last: Pair<StoryDraft, StoryMedia>? = null } }
 
     val bgPath = draft?.backgroundImagePath
     val bgRotation = draft?.backgroundExifRotation ?: 0
@@ -370,7 +395,11 @@ fun PhotoEditorScreen(draftId: String) {
         postError = null
         scope.launch {
             val attempt = failedAttempt ?: StoryPoster.firstAttempt(repo, current)
-            val result = StoryPoster.postOrRecover(repo, current, failedAttempt) { StoryBakery.bakeJpeg(context, it) }
+            val result = StoryPoster.postOrRecover(repo, current, failedAttempt) { value ->
+                val content = value.copy(isPublic = false, collaborators = emptyList())
+                baked.last?.takeIf { it.first == content }?.second
+                    ?: StoryBakery.bake(context, videoTools, value).also { baked.last = content to it }
+            }
             result.fold(
                 onSuccess = { story ->
                     posting = false
@@ -449,7 +478,9 @@ fun PhotoEditorScreen(draftId: String) {
     Box(modifier = Modifier.fillMaxSize()) {
         PhotoEditorContent(
             state = EditorState(
-                draft = loaded,
+                draft = trim?.let { (start, end) -> loaded.copy(video = loaded.video?.copy(startMs = start, endMs = end)) } ?: loaded,
+                trimming = trim != null,
+                playing = visible && LocalPageOnTop.current && !posting && !posted,
                 selectedId = selectedId,
                 posting = posting,
                 posted = posted,
@@ -463,6 +494,13 @@ fun PhotoEditorScreen(draftId: String) {
             ),
             callbacks = EditorCallbacks(
                 onBack = { askToDiscard(close = false) },
+                onTrim = {
+                    selectedId = null
+                    trim = loaded.video?.let { it.startMs to it.endMs }
+                },
+                onMute = {
+                    updateDraft(true) { it.copy(video = it.video?.copy(muted = !it.video.muted)) }
+                },
                 onClose = { askToDiscard(close = true) },
                 onCollaborators = { showCollaborators = true },
                 onAddText = {
@@ -568,6 +606,7 @@ fun PhotoEditorScreen(draftId: String) {
                         layers = loaded.layers,
                         hasPoll = loaded.poll != null,
                         compact = compact,
+                        video = loaded.video != null,
                         onReframe = { applyReframe(it) },
                         onSelectLayer = { id ->
                             selectedId = id
@@ -722,6 +761,25 @@ fun PhotoEditorScreen(draftId: String) {
             }
         }
 
+        val part = trim
+        val video = loaded.video
+        if (part != null && video != null) {
+            PageBackHandler { trim = null }
+            StoryTrimPanel(
+                video = video,
+                startMs = part.first,
+                endMs = part.second,
+                onChange = { start, end -> trim = start to end },
+                onDone = {
+                    updateDraft(part != video.startMs to video.endMs) {
+                        it.copy(video = video.copy(startMs = part.first, endMs = part.second, trimmed = true))
+                    }
+                    trim = null
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+
         typing?.let { text ->
             fun finish() {
                 val current = draft
@@ -748,7 +806,7 @@ fun PhotoEditorScreen(draftId: String) {
         if (showDiscard) {
             ConfirmDialog(
                 title = "Discard story?",
-                body = "This draft and its photos will be deleted.",
+                body = if (loaded.video != null) "This video and everything on it will be deleted." else "This draft and its photos will be deleted.",
                 confirm = "Discard",
                 onConfirm = {
                     showDiscard = false
@@ -836,6 +894,16 @@ fun PhotoEditorContent(
                             modifier = bgModifier,
                         )
                     }
+                    draft.video?.let { video ->
+                        LocalVideoTools.current.Player(
+                            clip = VideoClip(video.source, video.startMs, video.endMs),
+                            playing = state.playing,
+                            muted = video.muted,
+                            contentScale = if (draft.backgroundFit == BACKGROUND_FIT) ContentScale.Fit else ContentScale.Crop,
+                            modifier = bgModifier.clipToBounds(),
+                            onReady = {},
+                        )
+                    }
                 }
                 else -> Box(
                     modifier = Modifier
@@ -896,7 +964,7 @@ fun PhotoEditorContent(
             }
         }
 
-        if (state.typing) return@BoxWithConstraints
+        if (state.typing || state.trimming) return@BoxWithConstraints
 
         if (state.posted) {
             Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = 0.45f * (1f - toolsAlpha)) })
@@ -997,7 +1065,16 @@ fun PhotoEditorContent(
                 ) {
                     RailButton(R.drawable.ic_text_fields, "Add text", !state.posting && !state.posted, callbacks.onAddText)
                     RailButton(R.drawable.ic_add_photo_alternate, "Add photo", !state.posting && !state.posted, callbacks.onAddPhoto)
-                    if (!state.compact) {
+                    val video = draft.video
+                    if (video != null) {
+                        RailButton(R.drawable.ic_content_cut, "Trim video", !state.posting && !state.posted, callbacks.onTrim)
+                        RailButton(
+                            if (video.muted) R.drawable.ic_volume_off else R.drawable.ic_volume_up,
+                            if (video.muted) "Turn sound on" else "Turn sound off",
+                            !state.posting && !state.posted,
+                            callbacks.onMute,
+                        )
+                    } else if (!state.compact) {
                         RailButton(R.drawable.ic_dashboard_customize, "Screenshot layout", !state.posting && !state.posted, callbacks.onOpenLayout)
                     }
                     RailButton(R.drawable.ic_bar_chart, "Add poll", !state.posting && !state.posted, callbacks.onOpenPoll)
@@ -1104,6 +1181,53 @@ fun PhotoEditorContent(
                     )
                 }
             }
+        }
+    }
+}
+
+/** Chooses the part of a video that goes into the story, which plays above it. */
+@Composable
+fun StoryTrimPanel(
+    video: DraftVideo,
+    startMs: Long,
+    endMs: Long,
+    onChange: (Long, Long) -> Unit,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val maxMs = MAX_STORY_VIDEO_SECONDS * 1000L
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(EDITOR_MARGIN)
+            .clip(RoundedCornerShape(28.dp))
+            .background(MediaColors.control)
+            .padding(16.dp),
+    ) {
+        CompositionLocalProvider(LocalContentColor provides Color.White) {
+            Text(
+                text = if (video.durationMs > maxMs) "Choose up to $MAX_STORY_VIDEO_SECONDS seconds" else "Trim",
+                style = MaterialTheme.typography.titleMediumEmphasized,
+            )
+            Spacer(Modifier.height(12.dp))
+            TrimBar(
+                source = video.source,
+                durationMs = video.durationMs,
+                startMs = startMs,
+                endMs = endMs,
+                maxMs = maxMs,
+                frameColor = Color.White,
+                onFrameColor = Color.Black,
+                onChange = onChange,
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = onDone,
+                shapes = ButtonDefaults.shapes(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Done") }
         }
     }
 }

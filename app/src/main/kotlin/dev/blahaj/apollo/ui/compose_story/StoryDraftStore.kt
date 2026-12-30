@@ -82,6 +82,7 @@ class StoryDraftStore(directory: File) {
     fun delete(draft: StoryDraft) {
         draftFile(draft.id).delete()
         deleteIfOwned(draft.backgroundImagePath)
+        deleteIfOwned(draft.video?.source?.takeIf { it.startsWith("file:") }?.let { android.net.Uri.parse(it).path })
         draft.layers.forEach { layer -> deleteIfOwned(layer.imagePath) }
     }
 

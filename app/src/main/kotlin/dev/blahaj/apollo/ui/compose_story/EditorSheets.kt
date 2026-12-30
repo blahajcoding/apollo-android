@@ -126,6 +126,7 @@ fun EditorOverflowMenu(
     layers: List<StoryLayer>,
     hasPoll: Boolean,
     compact: Boolean,
+    video: Boolean = false,
     initialExpanded: EditorMenuSection? = null,
     onReframe: (ReframeAction) -> Unit = {},
     onSelectLayer: (String) -> Unit = {},
@@ -183,7 +184,7 @@ fun EditorOverflowMenu(
         }
     }
     if (compact) {
-        entries.add(MenuEntry.Action("Screenshot layout", R.drawable.ic_dashboard_customize, onScreenshotLayout))
+        if (!video) entries.add(MenuEntry.Action("Screenshot layout", R.drawable.ic_dashboard_customize, onScreenshotLayout))
         entries.add(MenuEntry.Action("Mention", R.drawable.ic_alternate_email, onMention))
     }
     DropdownMenuGroup(

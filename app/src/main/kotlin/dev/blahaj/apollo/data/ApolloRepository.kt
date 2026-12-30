@@ -43,6 +43,26 @@ sealed interface PendingStatus {
     data class Failed(val message: String) : PendingStatus
 }
 
+/** A finished video file and a still picture of it, ready to upload. */
+class PreparedVideo(val mp4: ByteArray, val preview: ByteArray)
+
+/** A video to send. Its file is made only when its turn comes; until then [poster] stands for it in the chat. */
+class VideoToSend(val seconds: Double, val poster: ByteArray, private val prepare: suspend () -> PreparedVideo) {
+    private var ready: PreparedVideo? = null
+
+    /** Kept, so a retry doesn't do the work again. */
+    suspend fun prepared(): PreparedVideo = ready ?: prepare().also { ready = it }
+}
+
+/** One of several messages that go out together. */
+class Outgoing(
+    val text: String? = null,
+    val photoJpeg: ByteArray? = null,
+    val snap: Boolean? = null,
+    val video: VideoToSend? = null,
+    val clientId: String = UUID.randomUUID().toString(),
+)
+
 data class PendingMessage(
     val clientId: String,
     val roomId: String,
@@ -55,6 +75,9 @@ data class PendingMessage(
     /** An M4A recording, [voiceSeconds] long. */
     val voice: ByteArray? = null,
     val voiceSeconds: Double? = null,
+    val video: VideoToSend? = null,
+    /** Shared by messages of one [ApolloRepository.sendInOrder], which must arrive in that order. */
+    val batch: String? = null,
     val createdAt: Long = 0L,
     val state: PendingStatus = PendingStatus.Sending,
 )
@@ -99,6 +122,15 @@ interface ApolloRepository {
     ): Result<Long?>
     /** Sends a recording ([audio] is an M4A file) like [sendMessage], with the same pending message and retry. */
     suspend fun sendVoice(roomId: String, audio: ByteArray, seconds: Double, clientId: String = UUID.randomUUID().toString()): Result<Long?>
+
+    /**
+     * Sends [items] one after another. When one fails the rest wait behind it, and retrying any of them carries on from there, so the
+     * order holds.
+     */
+    suspend fun sendInOrder(roomId: String, items: List<Outgoing>): Result<Unit>
+
+    /** Address of a chat video, or null when there is none to play (demo). */
+    fun messageVideoUrl(seq: Long): String? = null
 
     /** The sound of a voice message, as an M4A file. */
     suspend fun getVoice(seq: Long): Result<ByteArray>

@@ -1,5 +1,6 @@
 package dev.blahaj.apollo.ui.stories
 
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -49,27 +50,7 @@ fun StoryVideoPlayer(
     val currentOnError = rememberUpdatedState(onError)
 
     val player = remember(url) {
-        val apiHost = runCatching { URI(DEFAULT_APOLLO_BASE_URL).host }.getOrNull()
-        val token = runCatching { SessionStore(context.applicationContext).getToken() }.getOrNull()
-        val http = OkHttpClient.Builder()
-            .callTimeout(0, TimeUnit.MILLISECONDS)
-            .addInterceptor { chain ->
-                val request = chain.request()
-                if (!token.isNullOrEmpty() && request.url.isHttps && request.url.host.equals(apiHost, ignoreCase = true)) {
-                    chain.proceed(request.newBuilder().header("Authorization", "Bearer $token").build())
-                } else {
-                    chain.proceed(request)
-                }
-            }
-            .build()
-        val dataSourceFactory = OkHttpDataSource.Factory(http)
-        ExoPlayer.Builder(context.applicationContext)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-            .build()
-            .apply {
-                volume = 1f
-                setMediaItem(MediaItem.fromUri(url))
-            }
+        apolloVideoPlayer(context, url)
     }
 
     DisposableEffect(player) {
@@ -120,4 +101,29 @@ fun StoryVideoPlayer(
     }
 
     PlayerSurface(player = player, modifier = modifier)
+}
+
+/** Not yet prepared. The session goes only to Apollo's own server. */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun apolloVideoPlayer(context: Context, url: String): ExoPlayer {
+    val apiHost = runCatching { URI(DEFAULT_APOLLO_BASE_URL).host }.getOrNull()
+    val token = runCatching { SessionStore(context.applicationContext).getToken() }.getOrNull()
+    val http = OkHttpClient.Builder()
+        .callTimeout(0, TimeUnit.MILLISECONDS)
+        .addInterceptor { chain ->
+            val request = chain.request()
+            if (!token.isNullOrEmpty() && request.url.isHttps && request.url.host.equals(apiHost, ignoreCase = true)) {
+                chain.proceed(request.newBuilder().header("Authorization", "Bearer $token").build())
+            } else {
+                chain.proceed(request)
+            }
+        }
+        .build()
+    return ExoPlayer.Builder(context.applicationContext)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(http)))
+        .build()
+        .apply {
+            volume = 1f
+            setMediaItem(MediaItem.fromUri(url))
+        }
 }

@@ -10,6 +10,8 @@ import java.util.Date
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.math.floor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.ListSerializer
@@ -63,6 +65,7 @@ class ApolloClient(
         tokenProvider = { this.token },
         jsonClient = this.http,
         videoClient = videoHttp,
+        uploadClient = videoHttp.newBuilder().callTimeout(VIDEO_UPLOAD_TIMEOUT_MS, TimeUnit.MILLISECONDS).build(),
     )
 
     @Volatile
@@ -322,6 +325,40 @@ class ApolloClient(
         return parseNullableLong(obj["seq"])
     }
 
+    /**
+     * Sends a finished H.264 MP4 of at most [MAX_CHAT_VIDEO_SECONDS] with a JPEG still of it. Returns the message's number.
+     */
+    suspend fun sendVideoMessage(
+        roomId: String,
+        video: ByteArray,
+        preview: ByteArray,
+        text: String? = null,
+        clientId: String = UUID.randomUUID().toString(),
+    ): Long? = withContext(Dispatchers.Default) {
+        requireVideo(video, MAX_CHAT_VIDEO_BYTES)
+        requireJpeg(preview)
+        val path = roomPath(roomId, "video")
+        val body = buildJsonObject {
+            put("video", Base64.getEncoder().encodeToString(video))
+            put("photo", Base64.getEncoder().encodeToString(preview))
+            put("text", text.orEmpty())
+            put("clientID", clientId)
+            put("autoRead", false)
+            put("requestReceipts", true)
+        }
+        val obj = parseElement(transport.requestJson("POST", path, body = body, videoUpload = true).body) as? JsonObject
+            ?: throw IllegalStateException("POST $path returned an invalid payload.")
+        parseNullableLong(obj["seq"])
+    }
+
+    private fun requireVideo(video: ByteArray, limit: Int) {
+        require(video.size >= 16 && String(video, 4, 4, Charsets.ISO_8859_1) == "ftyp") { "That video can't be sent." }
+        require(video.size <= limit) { "That video is too large to send." }
+    }
+
+    private fun requireJpeg(picture: ByteArray) =
+        require(picture.size > 3 && picture[0] == 0xFF.toByte() && picture[1] == 0xD8.toByte()) { "That video has no usable preview." }
+
     suspend fun getRoomHistory(roomId: String, before: Long? = null): RoomHistoryResponse {
         val normalizedId = encodeUriComponent(roomId.lowercase())
         val body = buildJsonObject {
@@ -440,10 +477,12 @@ class ApolloClient(
         if (options.songLink != null && options.musicId != null) {
             throw IllegalArgumentException("createStory cannot specify both songLink and musicId.")
         }
+        require(options.video == null || !options.photo.isNullOrEmpty()) { "A video story needs a still picture of it." }
         val body = buildJsonObject {
             put("public", options.isPublic ?: false)
             put("clientID", options.clientID ?: UUID.randomUUID().toString())
             options.photo?.let { put("photo", it) }
+            options.video?.let { put("video", it) }
             // Required even when there are no words: without it Apollo answers "Check text.".
             put("text", options.text.orEmpty())
             options.overlayText?.let { put("overlayText", it) }
@@ -474,7 +513,7 @@ class ApolloClient(
             options.musicVolume?.let { put("musicVolume", it) }
             options.originalVolume?.let { put("originalVolume", it) }
         }
-        val res = transport.requestJson("POST", "/stories", body = body)
+        val res = transport.requestJson("POST", "/stories", body = body, videoUpload = options.video != null)
         val obj = parseElement(res.body) as? JsonObject
             ?: throw IllegalStateException("POST /stories did not return a story id.")
         val id = (obj["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -970,6 +1009,8 @@ class ApolloClient(
         "${baseUrl.removeSuffix("/")}/events/${encodeUriComponent(eventId)}/photo" + (revision?.let { "?v=$it" } ?: "")
 
     fun messagePhotoUrl(seq: Long): String = "${baseUrl.removeSuffix("/")}/messages/$seq/photo"
+
+    fun messageVideoUrl(seq: Long): String = "${baseUrl.removeSuffix("/")}/messages/$seq/video"
 
     fun storyVideoUrl(storyId: String): String =
         "${baseUrl.removeSuffix("/")}/stories/${encodeUriComponent(storyId)}/video"

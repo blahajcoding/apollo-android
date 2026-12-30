@@ -18,6 +18,9 @@ const val DEFAULT_APOLLO_BASE_URL = "https://friends-mobile-api.asherdipps.chatg
 const val DEFAULT_TIMEOUT_MS: Long = 18_000L
 const val VIDEO_TIMEOUT_MS: Long = 90_000L
 
+/** Eight megabytes on a slow connection take longer to send than to fetch. */
+const val VIDEO_UPLOAD_TIMEOUT_MS: Long = 240_000L
+
 internal const val MISSING_TOKEN_MESSAGE =
     "ApolloClient requires a session bearer token (set APOLLO_SESSION_TOKEN or pass token)."
 
@@ -121,6 +124,7 @@ internal class ApolloHttpTransport(
     private val tokenProvider: () -> String?,
     private val jsonClient: OkHttpClient,
     private val videoClient: OkHttpClient,
+    private val uploadClient: OkHttpClient,
 ) {
     private fun joinedUrl(path: String): String {
         val base = baseUrl.removeSuffix("/")
@@ -137,6 +141,7 @@ internal class ApolloHttpTransport(
         body: JsonElement? = null,
         headers: Map<String, String> = emptyMap(),
         requireAuth: Boolean = true,
+        videoUpload: Boolean = false,
     ): ApiResponse {
         val token = tokenProvider()
         val builder = Request.Builder()
@@ -158,7 +163,7 @@ internal class ApolloHttpTransport(
             null
         }
         builder.method(method.uppercase(), requestBody)
-        val raw = executeText(clientFor(path), builder.build())
+        val raw = executeText(if (videoUpload) uploadClient else clientFor(path), builder.build())
         if (raw.status != 304 && (raw.status < 200 || raw.status >= 300)) {
             throw ApolloApiException(
                 status = raw.status,

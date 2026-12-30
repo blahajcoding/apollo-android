@@ -43,7 +43,8 @@ import dev.blahaj.apollo.R
 
 @Composable
 fun LabeledField(
-    label: String,
+    /** Null when the [placeholder] already says what goes in. */
+    label: String?,
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -75,12 +76,14 @@ fun LabeledField(
         else -> Color.Transparent
     }
     Column(modifier = modifier.fillMaxWidth()) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall,
-            color = scheme.onSurface,
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
+        if (label != null) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                color = scheme.onSurface,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+        }
         TextField(
             value = value,
             onValueChange = onValueChange,

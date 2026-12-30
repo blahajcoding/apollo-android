@@ -18,7 +18,16 @@ import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import dev.blahaj.apollo.client.MAX_STORY_VIDEO_BYTES
+import dev.blahaj.apollo.client.MAX_STORY_VIDEO_SECONDS
 import dev.blahaj.apollo.data.Photos
+import dev.blahaj.apollo.ui.video.STORY_VIDEO_HEIGHT
+import dev.blahaj.apollo.ui.video.STORY_VIDEO_WIDTH
+import dev.blahaj.apollo.ui.video.StoryFrame
+import dev.blahaj.apollo.ui.video.VideoClip
+import dev.blahaj.apollo.ui.video.VideoExport
+import dev.blahaj.apollo.ui.video.VideoInfo
+import dev.blahaj.apollo.ui.video.VideoTools
 import dev.blahaj.apollo.ui.theme.EmberStops
 import dev.blahaj.apollo.ui.theme.LayoutBackgrounds
 import java.io.ByteArrayOutputStream
@@ -28,6 +37,8 @@ import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+class StoryMedia(val photo: ByteArray, val video: ByteArray? = null)
 
 /** Renders a draft to a 1080x1920 JPEG using the same fractional coordinates as the editor preview. */
 object StoryBakery {
@@ -66,6 +77,36 @@ object StoryBakery {
         renderJpeg(context.applicationContext, draft)
     }
 
+    /** What gets posted: one picture, or the video with everything drawn into it and a still of the result. */
+    suspend fun bake(context: Context, tools: VideoTools, draft: StoryDraft): StoryMedia {
+        val video = draft.video ?: return StoryMedia(bakeJpeg(context, draft))
+        val overlay = withContext(Dispatchers.Default) {
+            renderBitmap(context.applicationContext, draft, STORY_VIDEO_WIDTH, STORY_VIDEO_HEIGHT, layersOnly = true)
+        }
+        val made = try {
+            tools.export(
+                context,
+                VideoExport(
+                    clip = VideoClip(video.source, video.startMs, video.endMs),
+                    info = VideoInfo(video.durationMs, video.width, video.height),
+                    maxSeconds = MAX_STORY_VIDEO_SECONDS,
+                    maxBytes = MAX_STORY_VIDEO_BYTES,
+                    muted = video.muted,
+                    frame = StoryFrame(
+                        fill = draft.backgroundFit != BACKGROUND_FIT,
+                        zoom = draft.backgroundZoom.toFloat(),
+                        offsetX = draft.backgroundOffsetX.toFloat(),
+                        offsetY = draft.backgroundOffsetY.toFloat(),
+                        overlay = overlay,
+                    ),
+                ),
+            )
+        } finally {
+            overlay.recycle()
+        }
+        return StoryMedia(made.preview, made.mp4)
+    }
+
     private suspend fun renderJpeg(context: Context, draft: StoryDraft, width: Int = WIDTH, height: Int = HEIGHT): ByteArray {
         val bitmap = renderBitmap(context, draft, width, height)
         return try {
@@ -77,7 +118,7 @@ object StoryBakery {
         }
     }
 
-    internal suspend fun renderBitmap(context: Context, draft: StoryDraft, width: Int = WIDTH, height: Int = HEIGHT): Bitmap {
+    internal suspend fun renderBitmap(context: Context, draft: StoryDraft, width: Int = WIDTH, height: Int = HEIGHT, layersOnly: Boolean = false): Bitmap {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(bitmap)
@@ -85,7 +126,7 @@ object StoryBakery {
             val text = TextMeasurer(createFontFamilyResolver(context), ONE_TO_ONE, LayoutDirection.Ltr)
             val w = width.toFloat()
             val h = height.toFloat()
-            when (val background = plan.background) {
+            if (!layersOnly) when (val background = plan.background) {
                 BakeBackground.Ember -> drawEmber(canvas, w, h)
                 is BakeBackground.Image -> drawPhotoBackground(context, canvas, background, w, h)
                 is BakeBackground.Screenshot -> drawScreenshotLayout(context, canvas, text, background, w, h)

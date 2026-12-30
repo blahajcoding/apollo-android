@@ -7,9 +7,11 @@ import dev.blahaj.apollo.client.StorySend
 import dev.blahaj.apollo.data.ApolloRepository
 import java.util.Base64
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 object StoryPoster {
-    fun buildOptions(draft: StoryDraft, photoBase64: String?): CreateStoryOptions {
+    fun buildOptions(draft: StoryDraft, photoBase64: String?, videoBase64: String? = null): CreateStoryOptions {
         val textOnly = shouldSendTextOnly(draft)
         val baseText = draft.layers.firstOrNull { it.kind == LAYER_TEXT && it.id == "text-base" }?.text?.trim()
             ?: draft.layers.firstOrNull { it.kind == LAYER_TEXT }?.text?.trim()
@@ -27,6 +29,7 @@ object StoryPoster {
         }
         return CreateStoryOptions(
             photo = if (textOnly) null else photoBase64,
+            video = videoBase64,
             text = if (textOnly) baseText?.takeIf { it.isNotEmpty() } else null,
             isPublic = draft.isPublic,
             clientID = draft.clientId,
@@ -58,7 +61,7 @@ object StoryPoster {
         repo: ApolloRepository,
         draft: StoryDraft,
         earlier: Attempt?,
-        bakeJpeg: suspend (StoryDraft) -> ByteArray?,
+        bake: suspend (StoryDraft) -> StoryMedia,
     ): Result<Posted> {
         if (earlier != null) {
             repo.refresh()
@@ -69,7 +72,7 @@ object StoryPoster {
             }
         }
         var shownPublic: Boolean? = null
-        val id = post(repo, draft, onAudience = { shownPublic = it }, bakeJpeg = bakeJpeg).getOrElse { return Result.failure(it) }
+        val id = post(repo, draft, onAudience = { shownPublic = it }, bake = bake).getOrElse { return Result.failure(it) }
         return withAudience(repo, id, shownPublic ?: draft.isPublic, draft.isPublic).map { Posted(it) }
     }
 
@@ -109,12 +112,15 @@ object StoryPoster {
         repo: ApolloRepository,
         draft: StoryDraft,
         onAudience: (Boolean?) -> Unit = {},
-        bakeJpeg: suspend (StoryDraft) -> ByteArray?,
+        bake: suspend (StoryDraft) -> StoryMedia,
     ): Result<String> {
         return try {
-            val jpeg = if (shouldSendTextOnly(draft)) null else bakeJpeg(draft)
-            val photoBase64 = jpeg?.let { Base64.getEncoder().encodeToString(it) }
-            val result = repo.createStory(buildOptions(draft, photoBase64))
+            val media = if (shouldSendTextOnly(draft)) null else bake(draft)
+            val options = withContext(Dispatchers.Default) {
+                val base64 = Base64.getEncoder()
+                buildOptions(draft, media?.photo?.let(base64::encodeToString), media?.video?.let(base64::encodeToString))
+            }
+            val result = repo.createStory(options)
             result.mapCatching { response ->
                 val id = response.id.trim()
                 if (id.isEmpty()) throw IllegalStateException("Apollo didn't return a story id.")

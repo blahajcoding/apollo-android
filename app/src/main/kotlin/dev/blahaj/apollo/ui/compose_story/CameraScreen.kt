@@ -1,6 +1,50 @@
 package dev.blahaj.apollo.ui.compose_story
 
 import android.Manifest
+import android.annotation.SuppressLint
+import androidx.camera.core.Camera
+import androidx.camera.core.MirrorMode
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import dev.blahaj.apollo.client.MAX_STORY_VIDEO_SECONDS
+import dev.blahaj.apollo.data.Photos
+import dev.blahaj.apollo.ui.chat.formatDuration
+import dev.blahaj.apollo.ui.nav.PageBackHandler
+import dev.blahaj.apollo.ui.video.ClipPhase
+import dev.blahaj.apollo.ui.video.ClipRecorder
+import dev.blahaj.apollo.ui.video.ClipRecording
+import dev.blahaj.apollo.ui.video.LocalVideoTools
+import dev.blahaj.apollo.ui.video.slideZoom
+import dev.blahaj.apollo.ui.video.toJpeg
+import java.util.Locale
+import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -25,12 +69,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,6 +100,7 @@ import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -156,6 +197,16 @@ fun CameraScreen() {
     var capturing by remember { mutableStateOf(false) }
     var lastPhotoPath by rememberSaveable { mutableStateOf<String?>(null) }
     var surfaceRequest by remember { mutableStateOf<SurfaceRequest?>(null) }
+    var camera by remember { mutableStateOf<Camera?>(null) }
+    val videoTools = LocalVideoTools.current
+    val videoCapture = remember {
+        val recorder = Recorder.Builder()
+            // As many pixels as a story can have.
+            .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.HD)))
+            .build()
+        VideoCapture.Builder(recorder).setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY).build()
+    }
+    var canRecord by remember { mutableStateOf(false) }
     val imageCapture = remember { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build() }
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -173,13 +224,21 @@ fun CameraScreen() {
         val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
         try {
             provider.unbindAll()
-            provider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture)
+            camera = try {
+                provider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture, videoCapture).also { canRecord = true }
+            } catch (_: IllegalArgumentException) {
+                // Some phones can't do all three at once; photos still work.
+                canRecord = false
+                provider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture)
+            }
         } catch (e: Exception) {
             snackbar.show(e.message ?: "Couldn't open the camera.")
         }
         try {
             awaitCancellation()
         } finally {
+            camera = null
+            canRecord = false
             provider.unbindAll()
         }
     }
@@ -199,8 +258,80 @@ fun CameraScreen() {
         nav.go(Route.PhotoEditor(id))
     }
 
+    fun openVideo(source: String, file: File?) {
+        capturing = true
+        scope.launch {
+            val info = videoTools.info(context, source)
+            val still = info?.let { videoTools.picture(context, source, 0, Photos.UPLOAD_EDGE, exact = true) }
+            capturing = false
+            if (info == null || still == null) {
+                file?.delete()
+                snackbar.show("Couldn't open that video.")
+                return@launch
+            }
+            val poster = store.newMediaFile("jpg")
+            withContext(Dispatchers.IO) { poster.writeBytes(still.toJpeg()) }
+            val id = store.newId()
+            store.save(
+                StoryDraft(
+                    id = id,
+                    clientId = id,
+                    backgroundImagePath = poster.absolutePath,
+                    video = DraftVideo(
+                        source = source,
+                        durationMs = info.durationMs,
+                        width = info.width,
+                        height = info.height,
+                        endMs = minOf(info.durationMs, MAX_STORY_VIDEO_SECONDS * 1000L),
+                    ),
+                    isPublic = audience.lastPublic,
+                ),
+            )
+            lastPhotoPath = poster.absolutePath
+            nav.go(Route.PhotoEditor(id))
+        }
+    }
+
+    var silent by remember { mutableStateOf(false) }
+    fun mayHear() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        prefs.edit().putBoolean("microphone_asked", true).apply()
+        snackbar.show(if (granted) "Hold the button to record" else "Hold the button to record without sound")
+    }
+    val clip = remember {
+        ClipRecording(
+            scope = scope,
+            maxMs = MAX_STORY_VIDEO_SECONDS * 1000L,
+            newRecorder = {
+                when {
+                    !canRecord -> null.also { snackbar.show("The camera can't record video right now.") }
+                    // Asked once; without it videos have no sound.
+                    !mayHear() && !prefs.getBoolean("microphone_asked", false) -> null.also { microphone.launch(Manifest.permission.RECORD_AUDIO) }
+                    else -> {
+                        silent = !mayHear()
+                        CameraClipRecorder(context, videoCapture.output, store.newMediaFile("mp4"), sound = !silent) { on ->
+                            camera?.cameraControl?.enableTorch(on && flash == CameraFlash.On)
+                        }
+                    }
+                }
+            },
+            onProblem = { snackbar.show(it) },
+            onClip = { file -> openVideo(Uri.fromFile(file).toString(), file) },
+        )
+    }
+    DisposableEffect(clip) { onDispose { clip.drop() } }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { clip.stop() }
+    PageBackHandler(enabled = clip.recording) { clip.drop() }
+    var zoomFrom by remember { mutableFloatStateOf(1f) }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        if (context.contentResolver.getType(uri)?.startsWith("video/") == true) {
+            // Read where it is: a copy of a long video could fill the phone.
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            openVideo(uri.toString(), null)
+            return@rememberLauncherForActivityResult
+        }
         scope.launch {
             val extension = if (context.contentResolver.getType(uri)?.contains("png") == true) "png" else "jpg"
             val copied = withContext(Dispatchers.IO) {
@@ -268,10 +399,23 @@ fun CameraScreen() {
         },
         onOpenSettings = { openSettings() },
         onChoosePhoto = {
-            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
         },
         onShutter = { takePhoto() },
         onSwitchCamera = { front = !front },
+        clip = clip,
+        silent = silent,
+        zoom = { camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f },
+        onHold = {
+            zoomFrom = camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f
+            clip.press()
+        },
+        onSlide = { up ->
+            camera?.let {
+                val range = it.cameraInfo.zoomState.value
+                it.cameraControl.setZoomRatio(slideZoom(zoomFrom, up, range?.minZoomRatio ?: 1f, minOf(range?.maxZoomRatio ?: 1f, MOST_ZOOM)))
+            }
+        },
     )
 }
 
@@ -292,7 +436,17 @@ fun CameraContent(
     onChoosePhoto: () -> Unit = {},
     onShutter: () -> Unit = {},
     onSwitchCamera: () -> Unit = {},
+    clip: ClipRecording? = null,
+    /** The clip has no sound, because the microphone isn't allowed. */
+    silent: Boolean = false,
+    zoom: () -> Float = { 1f },
+    onHold: () -> Unit = {},
+    /** How far the finger slid up from where recording began, as a share of the way to the most zoom. */
+    onSlide: (Float) -> Unit = {},
 ) {
+    val phase = clip?.phase ?: ClipPhase.Idle
+    val recording = phase == ClipPhase.Holding || phase == ClipPhase.HandsFree
+    val tools by animateFloatAsState(if (recording) 0f else 1f, MaterialTheme.motionScheme.fastEffectsSpec(), label = "cameraTools")
     val scheme = MaterialTheme.colorScheme
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         if (permission == CameraPermissionState.Granted) {
@@ -321,11 +475,18 @@ fun CameraContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                MediaIconButton(icon = R.drawable.ic_close, label = "Close camera", onClick = onClose)
-                if (isDemo) DemoChip(media = true)
-                Spacer(Modifier.weight(1f))
-                MediaIconButton(icon = flash.icon, label = flash.label, onClick = onFlash)
-                MediaTextButton(text = "Aa", label = "Text story", onClick = onTextStory)
+                if (phase == ClipPhase.HandsFree) {
+                    MediaIconButton(icon = R.drawable.ic_close, label = "Throw this video away", onClick = { clip?.drop() })
+                } else if (!recording) {
+                    MediaIconButton(icon = R.drawable.ic_close, label = "Close camera", onClick = onClose)
+                    if (isDemo) DemoChip(media = true)
+                    Spacer(Modifier.weight(1f))
+                    MediaIconButton(icon = flash.icon, label = flash.label, onClick = onFlash)
+                    MediaTextButton(text = "Aa", label = "Text story", onClick = onTextStory)
+                }
+            }
+            if (recording && clip != null) {
+                ClipStatus(clip, silent, zoom, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
             }
             Column(
                 modifier = Modifier
@@ -336,7 +497,12 @@ fun CameraContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = "Tap for photo",
+                    text = when (phase) {
+                        ClipPhase.Idle -> if (clip != null) "Tap for photo, hold for video" else "Tap for photo"
+                        ClipPhase.Holding -> "Slide up to zoom, or onto the lock"
+                        ClipPhase.HandsFree -> "Tap to finish"
+                        ClipPhase.Finishing -> ""
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     color = Color.White,
                 )
@@ -349,15 +515,19 @@ fun CameraContent(
                 ) {
                     GalleryButton(
                         lastPhotoPath = lastPhotoPath,
-                        onClick = onChoosePhoto,
-                        modifier = Modifier.align(Alignment.CenterStart),
+                        onClick = { if (!recording) onChoosePhoto() },
+                        modifier = Modifier.align(Alignment.CenterStart).graphicsLayer { alpha = tools },
                     )
+                    if (phase == ClipPhase.Holding) LockTarget(Modifier.align(Alignment.CenterEnd))
                     ShutterButton(
-                        capturing = capturing,
+                        capturing = capturing || phase == ClipPhase.Finishing,
+                        clip = clip,
                         onClick = onShutter,
+                        onHold = onHold,
+                        onSlide = onSlide,
                         modifier = Modifier.align(Alignment.Center),
                     )
-                    CircleAction(
+                    if (!recording) CircleAction(
                         icon = R.drawable.ic_cameraswitch,
                         label = "Switch camera",
                         size = 56.dp,
@@ -416,7 +586,7 @@ fun CameraContent(
                     text = if (permission == CameraPermissionState.PermanentlyDenied) {
                         "Turn on camera access in Android settings, or pick a photo or write something instead."
                     } else {
-                        "Photos stay on your phone until you post."
+                        "Photos and videos stay on your phone until you post."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.78f),
@@ -432,7 +602,7 @@ fun CameraContent(
                 }
                 Spacer(Modifier.height(8.dp))
                 TextButton(shapes = ButtonDefaults.shapes(), onClick = onChoosePhoto, modifier = Modifier.height(48.dp)) {
-                    Text("Choose a photo", color = Color.White)
+                    Text("Choose a photo or video", color = Color.White)
                 }
                 TextButton(shapes = ButtonDefaults.shapes(), onClick = onTextStory, modifier = Modifier.height(48.dp)) {
                     Text("Write something", color = Color.White)
@@ -498,7 +668,7 @@ private fun GalleryButton(
         .clip(CircleShape)
         .background(MediaColors.control)
         .clickable(role = Role.Button, onClick = onClick)
-        .semantics { contentDescription = "Choose a photo" }
+        .semantics { contentDescription = "Choose a photo or video" }
     if (lastPhotoPath != null) {
         Box(modifier = base) {
             AsyncImage(
@@ -520,26 +690,96 @@ private fun GalleryButton(
     }
 }
 
+/** How long a recording has been going, and what is special about it. */
+@Composable
+private fun ClipStatus(clip: ClipRecording, silent: Boolean, zoom: () -> Float, modifier: Modifier = Modifier) {
+    // Read while the clock ticks, so a slide shows at once.
+    val ratio = clip.elapsedMs.let { zoom() }
+    Row(
+        modifier = modifier
+            .height(40.dp)
+            .clip(CircleShape)
+            .background(MediaColors.control)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(10.dp).background(MediaColors.downvote, CircleShape))
+        val style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+        Text(
+            text = formatDuration(clip.elapsedMs / 1000.0),
+            style = style,
+            color = Color.White,
+            modifier = Modifier.semantics { contentDescription = "Recording" },
+        )
+        if (abs(ratio - 1f) > 0.05f) Text(String.format(Locale.UK, "%.1f×", ratio), style = style, color = Color.White)
+        if (silent) {
+            Icon(
+                painterResource(R.drawable.ic_mic_off),
+                contentDescription = "No sound",
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/** Sliding onto it keeps recording without a finger. */
+@Composable
+private fun LockTarget(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier.size(56.dp).clip(CircleShape).background(MediaColors.control),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(painterResource(R.drawable.ic_lock), contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+    }
+}
+
+private const val MOST_ZOOM = 10f
+private const val HOLD_MS = 300L
+private val SLIDE_TO_ZOOM = 280.dp
+private val SLIDE_TO_LOCK = 88.dp
+
+/**
+ * Tap for a photo. Held, it records: a ring shows how much time is left, sliding up zooms, sliding to the lock lets go, and letting go
+ * ends the clip. Nothing here throws it away: the clip opens in the editor, where back does that.
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ShutterButton(
     capturing: Boolean,
+    clip: ClipRecording?,
     onClick: () -> Unit,
+    onHold: () -> Unit,
+    onSlide: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
+    val haptics = LocalHapticFeedback.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    var pressed by remember { mutableStateOf(false) }
+    val phase = clip?.phase ?: ClipPhase.Idle
+    val recording = phase == ClipPhase.Holding || phase == ClipPhase.HandsFree
+    val busy by rememberUpdatedState(capturing)
+    val click by rememberUpdatedState(onClick)
+    val hold by rememberUpdatedState(onHold)
+    val slide by rememberUpdatedState(onSlide)
     val morph = remember { Morph(MaterialShapes.Circle, MaterialShapes.Cookie9Sided) }
-    val progress by animateFloatAsState(
-        targetValue = if (pressed || capturing) 1f else 0f,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "shutterMorph",
-    )
+    val stopMorph = remember { Morph(MaterialShapes.Circle, MaterialShapes.Square) }
+    val spec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    val progress by animateFloatAsState(if ((pressed || capturing) && !recording) 1f else 0f, spec, label = "shutterMorph")
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.88f else 1f,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        targetValue = when {
+            phase == ClipPhase.HandsFree -> 0.45f
+            recording -> 0.6f
+            pressed -> 0.88f
+            else -> 1f
+        },
+        animationSpec = spec,
         label = "shutterScale",
     )
+    val square by animateFloatAsState(if (phase == ClipPhase.HandsFree) 1f else 0f, spec, label = "shutterSquare")
+    val ring by animateFloatAsState(if (recording) 1.24f else 1f, spec, label = "shutterRing")
+    val color by animateColorAsState(if (recording) MediaColors.downvote else Color.White, MaterialTheme.motionScheme.fastEffectsSpec(), label = "shutterColor")
     val spin = rememberInfiniteTransition(label = "shutterSpin")
     val rotation by spin.animateFloat(
         initialValue = 0f,
@@ -547,18 +787,99 @@ private fun ShutterButton(
         animationSpec = infiniteRepeatable(animation = tween(900), repeatMode = RepeatMode.Restart),
         label = "shutterRotation",
     )
+    LaunchedEffect(clip) {
+        if (clip == null) return@LaunchedEffect
+        var before = clip.phase
+        snapshotFlow { clip.phase }.collect {
+            when (it) {
+                ClipPhase.HandsFree -> haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                ClipPhase.Finishing -> haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                ClipPhase.Holding -> if (before == ClipPhase.Idle) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                ClipPhase.Idle -> Unit
+            }
+            before = it
+        }
+    }
+    val gesture = Modifier.pointerInput(clip, rtl) {
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            down.consume()
+            if (busy) return@awaitEachGesture
+            if (clip?.phase == ClipPhase.HandsFree) {
+                if (waitForUpOrCancellation() != null) clip.stop()
+                return@awaitEachGesture
+            }
+            pressed = true
+            try {
+                var tapped = false
+                val early = withTimeoutOrNull(if (clip == null) Long.MAX_VALUE / 2 else HOLD_MS) {
+                    tapped = waitForUpOrCancellation() != null
+                    true
+                }
+                if (early != null) {
+                    if (tapped) click()
+                    return@awaitEachGesture
+                }
+                val recorder = clip ?: return@awaitEachGesture
+                hold()
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    change.consume()
+                    if (!change.pressed) break
+                    val aside = (change.position.x - down.position.x) * if (rtl) -1 else 1
+                    if (recorder.phase == ClipPhase.Holding && aside > SLIDE_TO_LOCK.toPx()) recorder.handsFree()
+                    val up = down.position.y - change.position.y
+                    if (recorder.recording && abs(up) > viewConfiguration.touchSlop) slide(up / SLIDE_TO_ZOOM.toPx())
+                }
+                recorder.release()
+            } catch (e: CancellationException) {
+                // The touch was taken away, not let go.
+                clip?.release()
+                throw e
+            } finally {
+                pressed = false
+            }
+        }
+    }
     Box(
         modifier = modifier
             .size(84.dp)
-            .border(4.dp, Color.White, CircleShape)
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                enabled = !capturing,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .semantics { contentDescription = if (capturing) "Taking photo" else "Take photo" },
+            .drawBehind {
+                val line = 4.dp.toPx()
+                val radius = (size.minDimension / 2 - line / 2) * ring
+                drawCircle(Color.White.copy(alpha = if (recording) 0.35f else 1f), radius, style = Stroke(line))
+                if (recording && clip != null) {
+                    drawArc(
+                        color = MediaColors.downvote,
+                        startAngle = -90f,
+                        sweepAngle = 360f * clip.elapsedMs / clip.maxMs,
+                        useCenter = false,
+                        topLeft = Offset(center.x - radius, center.y - radius),
+                        size = Size(radius * 2, radius * 2),
+                        style = Stroke(line * 1.5f, cap = StrokeCap.Round),
+                    )
+                }
+            }
+            .then(gesture)
+            .semantics {
+                role = Role.Button
+                contentDescription = when {
+                    phase == ClipPhase.HandsFree -> "Finish video"
+                    capturing -> "Working"
+                    else -> "Take photo"
+                }
+                onClick {
+                    if (phase == ClipPhase.HandsFree) clip?.stop() else if (!capturing) onClick()
+                    true
+                }
+                if (clip != null && phase == ClipPhase.Idle && !capturing) {
+                    onLongClick("Record a video") {
+                        onHold()
+                        clip.handsFree()
+                        true
+                    }
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -569,9 +890,47 @@ private fun ShutterButton(
                     scaleY = scale
                     rotationZ = if (capturing) rotation else 0f
                 }
-                .clip(MorphShape(morph) { progress })
-                .background(Color.White),
+                .clip(if (square > 0f) MorphShape(stopMorph) { square } else MorphShape(morph) { progress })
+                .background(color),
         )
     }
 }
 
+/** Writes one clip to [file]. [torch] lights it when the flash is on. */
+private class CameraClipRecorder(
+    private val context: Context,
+    private val recorder: Recorder,
+    private val file: File,
+    private val sound: Boolean,
+    private val torch: (Boolean) -> Unit,
+) : ClipRecorder {
+    private var recording: Recording? = null
+
+    // Only created with sound when the permission is there.
+    @SuppressLint("MissingPermission")
+    override fun start(onStarted: () -> Unit, onFinished: (File?) -> Unit) {
+        torch(true)
+        val prepared = recorder.prepareRecording(context, FileOutputOptions.Builder(file).build())
+        if (sound) prepared.withAudioEnabled()
+        recording = prepared.start(context.mainExecutor) { event ->
+            when (event) {
+                // The first pictures are in the file now, not just asked for.
+                is VideoRecordEvent.Status -> if (event.recordingStats.recordedDurationNanos > 0) onStarted()
+                is VideoRecordEvent.Finalize -> {
+                    torch(false)
+                    val usable = when (event.error) {
+                        VideoRecordEvent.Finalize.ERROR_NONE, VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE -> file.length() > 0
+                        else -> false
+                    }
+                    if (!usable) file.delete()
+                    onFinished(file.takeIf { usable })
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    override fun stop() {
+        recording?.stop()
+    }
+}

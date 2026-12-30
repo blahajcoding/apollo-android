@@ -38,6 +38,8 @@ fun ApolloSheet(
     modifier: Modifier = Modifier,
     action: (@Composable () -> Unit)? = null,
     fullHeight: Boolean = false,
+    /** False for content that fills a [fullHeight] sheet itself. */
+    scrolls: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -62,7 +64,7 @@ fun ApolloSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (fullHeight) Modifier.fillMaxHeight() else Modifier)
-                .verticalScroll(rememberScrollState())
+                .then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .imePadding(),
         ) {
             if (title != null || action != null) {
@@ -98,6 +100,7 @@ fun ApolloSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (scrolls) Modifier else Modifier.weight(1f))
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 24.dp),
                 content = content,
