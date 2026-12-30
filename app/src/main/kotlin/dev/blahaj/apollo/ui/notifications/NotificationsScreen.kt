@@ -68,6 +68,7 @@ import dev.blahaj.apollo.data.SyncStatus
 import dev.blahaj.apollo.data.relativeTime
 import dev.blahaj.apollo.data.userMessage
 import dev.blahaj.apollo.ui.LocalNavigator
+import dev.blahaj.apollo.ui.nav.Route
 import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.LocalSnackbar
 import dev.blahaj.apollo.ui.components.ApolloTopBar
@@ -239,6 +240,7 @@ fun NotificationsScreen() {
             }
             notificationRoute(item)?.let(navigator::go)
         },
+        onProfile = { navigator.go(Route.Profile(it.id)) },
         onAccept = ::accept,
         onDecline = ::decline,
     )
@@ -265,6 +267,7 @@ fun NotificationsContent(
     onLoadMore: () -> Unit = {},
     onClearAll: () -> Unit = {},
     onOpen: (NotificationItem) -> Unit = {},
+    onProfile: (UserProfile) -> Unit = {},
     onAccept: (UserProfile) -> Unit = {},
     onDecline: (UserProfile) -> Unit = {},
 ) {
@@ -362,6 +365,7 @@ fun NotificationsContent(
                                     index = index,
                                     count = incoming.size,
                                     busy = profile.id in busyIds,
+                                    onProfile = { onProfile(profile) },
                                     onAccept = { onAccept(profile) },
                                     onDecline = { onDecline(profile) },
                                     modifier = Modifier
@@ -469,6 +473,7 @@ private fun RequestRow(
     index: Int,
     count: Int,
     busy: Boolean,
+    onProfile: () -> Unit,
     onAccept: () -> Unit,
     onDecline: () -> Unit,
     modifier: Modifier = Modifier,
@@ -478,6 +483,7 @@ private fun RequestRow(
         count = count,
         title = profile.name,
         supporting = "@${profile.username}",
+        onClick = onProfile,
         modifier = modifier,
         leading = {
             Avatar(

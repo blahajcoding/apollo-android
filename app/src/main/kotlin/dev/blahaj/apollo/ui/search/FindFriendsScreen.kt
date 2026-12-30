@@ -365,6 +365,7 @@ fun FindFriendsContent(
                                 person = person,
                                 onAccept = { onAccept(person) },
                                 onDecline = { onDecline(person) },
+                                onProfile = { onProfile(person.id) },
                             )
                         }
                     }

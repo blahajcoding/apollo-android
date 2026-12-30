@@ -605,6 +605,7 @@ fun RequestRow(
     person: UserProfile,
     onAccept: () -> Unit,
     onDecline: () -> Unit,
+    onProfile: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val fontScale = LocalDensity.current.fontScale
@@ -619,7 +620,9 @@ fun RequestRow(
         val avatarGap = 12.dp.roundToPx()
         val actionsGap = 8.dp.roundToPx()
         val avatar = subcompose("avatar") {
-            Avatar(person.id, person.name, 56.dp, revision = person.revision)
+            Box(modifier = Modifier.clickable(onClick = onProfile)) {
+                Avatar(person.id, person.name, 56.dp, revision = person.revision)
+            }
         }.first().measure(Constraints())
         val actions = subcompose("actions") {
             RequestActions(person, onAccept, onDecline)
@@ -637,6 +640,7 @@ fun RequestRow(
         val textWidth = if (actionsBelow) (constraints.maxWidth - textX).coerceAtLeast(0) else besideWidth
         val name = subcompose("name") {
             Text(
+                modifier = Modifier.clickable(onClick = onProfile),
                 text = person.name,
                 style = nameStyle,
                 maxLines = 2,
@@ -645,6 +649,7 @@ fun RequestRow(
         }.first().measure(Constraints(maxWidth = textWidth))
         val handle = subcompose("handle") {
             Text(
+                modifier = Modifier.clickable(onClick = onProfile),
                 text = "@${person.username}",
                 style = handleStyle,
                 color = scheme.onSurfaceVariant,

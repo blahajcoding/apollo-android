@@ -19,6 +19,19 @@ data class Placement(val x: Double, val y: Double, val scale: Double, val rotati
 /** Dropping a sticker lower than this deletes it. */
 const val DELETE_ZONE_TOP = 0.86
 
+/** Which editor overlay toolbars a dragged object is currently close to. */
+data class ToolbarProximity(
+    val nearTop: Boolean = false,
+    val nearRight: Boolean = false,
+    val nearBottom: Boolean = false,
+)
+
+internal fun toolbarProximityFor(x: Double, y: Double): ToolbarProximity = ToolbarProximity(
+    nearTop = y < 0.18,
+    nearRight = x > 0.70 && y in 0.12..0.88,
+    nearBottom = y > 0.74,
+)
+
 /** Turns a movement measured inside a scaled and rotated layer into one on the screen. */
 internal fun Offset.toScreen(scale: Double, rotationDegrees: Double): Offset {
     val angle = Math.toRadians(rotationDegrees)
@@ -39,6 +52,7 @@ internal fun Modifier.stickerGestures(
     onMove: (Placement) -> Unit,
     onMoveEnd: (inDeleteZone: Boolean) -> Unit,
     onGuides: (x: Boolean, y: Boolean, delete: Boolean) -> Unit,
+    onToolbarProximity: (ToolbarProximity) -> Unit = {},
 ): Modifier {
     val current by rememberUpdatedState(placement)
     val tap by rememberUpdatedState(onTap)
@@ -46,6 +60,7 @@ internal fun Modifier.stickerGestures(
     val move by rememberUpdatedState(onMove)
     val moveEnd by rememberUpdatedState(onMoveEnd)
     val guides by rememberUpdatedState(onGuides)
+    val proximity by rememberUpdatedState(onToolbarProximity)
     return pointerInput(key, canvasWidth, canvasHeight) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false).consume()
@@ -75,10 +90,12 @@ internal fun Modifier.stickerGestures(
                     val (snappedY, onY) = snapToCenter(y)
                     move(Placement(snappedX, snappedY, scale, rotation))
                     guides(onX, onY, y > DELETE_ZONE_TOP)
+                    proximity(toolbarProximityFor(x, y))
                 }
                 event.changes.forEach { if (it.pressed) it.consume() }
             }
             guides(false, false, false)
+            proximity(ToolbarProximity())
             if (moving) moveEnd(y > DELETE_ZONE_TOP) else tap()
         }
     }

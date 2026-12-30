@@ -198,6 +198,19 @@ fun ProfileScreen(userId: String, isTab: Boolean = false, isCard: Boolean = fals
         }
     }
 
+    fun declineFriend() {
+        scope.launch {
+            repo.declineFriend(userId)
+                .onSuccess {
+                    val suffix = if (repo.isDemo) " (demo)" else ""
+                    snackbar.show("Declined request from $displayName$suffix")
+                }
+                .onFailure { failure ->
+                    snackbar.show(failure.serverText(), "Retry") { declineFriend() }
+                }
+        }
+    }
+
     fun cancelRequest() {
         scope.launch {
             repo.removeFriend(userId)
@@ -317,6 +330,7 @@ fun ProfileScreen(userId: String, isTab: Boolean = false, isCard: Boolean = fals
         },
         onAddFriend = { addFriend() },
         onAcceptFriend = { acceptFriend() },
+        onDeclineFriend = { declineFriend() },
         onCancelRequest = { cancelRequest() },
         onRemoveFriend = { removeFriend() },
         onFindFriends = { navigator.go(Route.FindFriends) },
@@ -358,6 +372,7 @@ fun ProfileContent(
     onMessage: () -> Unit = {},
     onAddFriend: () -> Unit = {},
     onAcceptFriend: () -> Unit = {},
+    onDeclineFriend: () -> Unit = {},
     onCancelRequest: () -> Unit = {},
     onRemoveFriend: () -> Unit = {},
     onFindFriends: () -> Unit = {},
@@ -393,6 +408,7 @@ fun ProfileContent(
                 onMessage = onMessage,
                 onAddFriend = onAddFriend,
                 onAcceptFriend = onAcceptFriend,
+                onDeclineFriend = onDeclineFriend,
                 onCancelRequest = onCancelRequest,
                 onRemoveFriend = onRemoveFriend,
                 onFindFriends = onFindFriends,
@@ -416,6 +432,7 @@ private fun ProfileBody(
     onMessage: () -> Unit,
     onAddFriend: () -> Unit,
     onAcceptFriend: () -> Unit,
+    onDeclineFriend: () -> Unit,
     onCancelRequest: () -> Unit,
     onRemoveFriend: () -> Unit,
     onFindFriends: () -> Unit,
@@ -429,6 +446,21 @@ private fun ProfileBody(
     val relation = friendRelation(profile.id, state.me?.id, state.appState)
     val self = relation == FriendRelation.Self
     val detail = state.detail
+    var friendsMenuOpen by remember { mutableStateOf(false) }
+    var showRemove by remember { mutableStateOf(false) }
+    if (showRemove) {
+        ConfirmDialog(
+            title = "Remove friend?",
+            body = "This removes ${profile.name} from your friends.",
+            confirm = "Remove",
+            destructive = true,
+            onConfirm = {
+                showRemove = false
+                onRemoveFriend()
+            },
+            onDismiss = { showRemove = false },
+        )
+    }
     val showBar by remember {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 180
@@ -496,6 +528,28 @@ private fun ProfileBody(
                             style = MaterialTheme.typography.bodyLarge,
                         )
                     }
+                }
+            }
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    ProfileButtons(
+                        relation = relation,
+                        self = self,
+                        canMessage = profile.canMessage != false && state.detail?.canMessage != false,
+                        friendsMenuOpen = friendsMenuOpen,
+                        onFriendsMenu = { friendsMenuOpen = it },
+                        onEdit = onEdit,
+                        onMessage = onMessage,
+                        onAddFriend = onAddFriend,
+                        onAcceptFriend = onAcceptFriend,
+                        onDeclineFriend = onDeclineFriend,
+                        onCancelRequest = onCancelRequest,
+                        onRemove = { showRemove = true },
+                    )
                 }
             }
             val bio = detail?.bio
@@ -760,7 +814,6 @@ private fun ProfileHeader(
                                         onClick = onReport,
                                         icon = R.drawable.ic_flag,
                                         destructive = true,
-                                        unsupported = true,
                                     ),
                                     ApolloMenuItem(
                                         label = "Block",
@@ -800,37 +853,7 @@ private fun ProfileHeader(
                         )
                     }
                 }
-                val buttons: @Composable () -> Unit = {
-                    ProfileButtons(
-                        relation = relation,
-                        self = self,
-                        canMessage = profile.canMessage != false && state.detail?.canMessage != false,
-                        friendsMenuOpen = friendsMenuOpen,
-                        onFriendsMenu = { friendsMenuOpen = it },
-                        onEdit = onEdit,
-                        onMessage = onMessage,
-                        onAddFriend = onAddFriend,
-                        onAcceptFriend = onAcceptFriend,
-                        onCancelRequest = onCancelRequest,
-                        onRemove = { showRemove = true },
-                    )
-                }
-                if (fontScale >= 2f) {
-                    Column {
-                        nameBlock()
-                        Spacer(Modifier.height(12.dp))
-                        buttons()
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Bottom,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) { nameBlock() }
-                        Spacer(Modifier.width(8.dp))
-                        buttons()
-                    }
-                }
+                nameBlock()
             }
         }
     }
@@ -847,33 +870,21 @@ private fun ProfileButtons(
     onMessage: () -> Unit,
     onAddFriend: () -> Unit,
     onAcceptFriend: () -> Unit,
+    onDeclineFriend: () -> Unit,
     onCancelRequest: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val whiteButton = ButtonDefaults.buttonColors(
-        containerColor = Color.White,
-        contentColor = Color(0xFF181817),
-    )
-    val tonalMedia = ButtonDefaults.filledTonalButtonColors(
-        containerColor = MediaColors.control,
-        contentColor = Color.White,
-    )
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when {
             self -> {
-                val editColors = ButtonDefaults.buttonColors(
-                    containerColor = scheme.primary,
-                    contentColor = scheme.onPrimary,
-                )
-                Button(shapes = ButtonDefaults.shapes(), onClick = onEdit, colors = editColors) { Text("Edit") }
+                Button(shapes = ButtonDefaults.shapes(), onClick = onEdit) { Text("Edit") }
             }
             relation == FriendRelation.Friend -> {
                 Box {
-                    FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = { onFriendsMenu(true) }, colors = tonalMedia) {
+                    FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = { onFriendsMenu(true) }) {
                         Icon(
                             painter = painterResource(R.drawable.ic_check),
                             contentDescription = null,
@@ -897,17 +908,18 @@ private fun ProfileButtons(
                     )
                 }
                 if (canMessage) {
-                    Button(shapes = ButtonDefaults.shapes(), onClick = onMessage, colors = whiteButton) { Text("Message") }
+                    Button(shapes = ButtonDefaults.shapes(), onClick = onMessage) { Text("Message") }
                 }
             }
             relation == FriendRelation.Incoming -> {
-                Button(shapes = ButtonDefaults.shapes(), onClick = onAcceptFriend, colors = whiteButton) { Text("Accept") }
+                Button(shapes = ButtonDefaults.shapes(), onClick = onAcceptFriend) { Text("Accept") }
+                FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = onDeclineFriend) { Text("Decline") }
             }
             relation == FriendRelation.Outgoing -> {
-                FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = onCancelRequest, colors = tonalMedia) { Text("Requested") }
+                FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = onCancelRequest) { Text("Requested") }
             }
             else -> {
-                Button(shapes = ButtonDefaults.shapes(), onClick = onAddFriend, colors = whiteButton) { Text("Add friend") }
+                Button(shapes = ButtonDefaults.shapes(), onClick = onAddFriend) { Text("Add friend") }
             }
         }
     }
