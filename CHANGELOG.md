@@ -2,6 +2,13 @@
 
 The section of a version becomes its release notes, which the app shows before updating.
 
+## 0.2.3
+
+- Apollo now fits tablets and foldables: tabs move to the side, and chats open next to the list when there's room
+- Swiping back between tabs now shows the tab you're going to, and switches as soon as you let go
+- Opening your notifications now marks them as read
+- Fixed the extra space below the message box in chats
+
 ## 0.2.2
 
 - Replies to notes now show the original note in the chat, or say when it's no longer available
