@@ -134,6 +134,35 @@ class AppGraph(
     }
 
     fun signOut() {
+        val current = _repo.value
+        session.clearToken()
+        session.clearPendingOAuth()
+        tokenInMemory = null
+        _repo.value = null
+        clearLocalData()
+        _sessionExpired.value = false
+        if (current != null) {
+            if (!current.isDemo) {
+                scope.launch {
+                    runCatching { current.logout() }
+                    current.close()
+                }
+            } else {
+                current.close()
+            }
+        }
+    }
+
+    suspend fun deleteAccount(): Result<Unit> {
+        val current = _repo.value ?: return Result.success(Unit)
+        val result = current.deleteAccount()
+        if (result.isSuccess) {
+            clearSessionLocally()
+        }
+        return result
+    }
+
+    private fun clearSessionLocally() {
         session.clearToken()
         session.clearPendingOAuth()
         tokenInMemory = null

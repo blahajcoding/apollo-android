@@ -1,6 +1,13 @@
 package dev.blahaj.apollo.data
 
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import dev.blahaj.apollo.client.EditEventOptions
+import dev.blahaj.apollo.client.GifItem
+import dev.blahaj.apollo.client.MessagePhoto
+import dev.blahaj.apollo.client.PhoneMatchResponse
+import dev.blahaj.apollo.client.PhoneStatus
+import dev.blahaj.apollo.client.searchGifs as searchApolloGifs
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import dev.blahaj.apollo.client.ApolloApiException
@@ -513,10 +520,10 @@ class LiveApolloRepository(
         } else client.sendMessage(
             roomId = pending.roomId,
             text = pending.text,
-            photoJpeg = pending.photoJpeg,
-            snap = pending.snap,
+            photoJpeg = if (pending.snap == true) null else pending.photoJpeg,
+            snapJpeg = if (pending.snap == true) pending.photoJpeg else null,
             gifId = pending.gifId,
-            reply = pending.reply,
+            replyTo = pending.reply?.seq,
             mentions = pending.mentions,
             clientId = pending.clientId,
         )
@@ -870,6 +877,84 @@ class LiveApolloRepository(
 
     override suspend fun cancelEvent(eventId: String, revision: Long?): Result<Unit> =
         mutate { client.cancelEvent(eventId, revision) }
+
+    override suspend fun editEvent(o: EditEventOptions): Result<Unit> =
+        mutate { client.editEvent(o) }
+
+    override suspend fun setNotificationRead(id: Long, read: Boolean): Result<Unit> =
+        mutate { client.setNotificationRead(id, read) }
+
+    override suspend fun markNotificationOpened(id: Long): Result<Unit> =
+        apiCall { client.markNotificationOpened(id) }
+
+    override suspend fun clearNotifications(through: Long): Result<Unit> =
+        mutate { client.clearNotifications(through) }
+
+    override suspend fun voteStory(storyId: String, vote: Int): Result<Unit> =
+        mutate { client.voteStory(storyId, vote) }
+
+    override suspend fun reportMessage(seq: Long, reason: String): Result<Unit> =
+        apiCall { client.reportMessage(seq, reason) }
+
+    override suspend fun reportStory(storyId: String, reason: String): Result<Unit> =
+        apiCall { client.reportStory(storyId, reason) }
+
+    override suspend fun reportProfile(userId: String, reason: String): Result<Unit> =
+        apiCall { client.reportProfile(userId, reason) }
+
+    override suspend fun reportEvent(eventId: String, reason: String): Result<Unit> =
+        apiCall { client.reportEvent(eventId, reason) }
+
+    override suspend fun getMessagePhoto(seq: Long): Result<MessagePhoto> =
+        apiCall { client.getMessagePhoto(seq) }
+
+    override suspend fun openViewOncePhoto(seq: Long): Result<MessagePhoto> =
+        apiCall { client.openViewOncePhoto(seq) }
+
+    override suspend fun sendDeliveryReceipts(messageSeqs: List<Long>): Result<Unit> =
+        apiCall { client.sendDeliveryReceipts(messageSeqs) }
+
+    override suspend fun sendReadReceipts(roomId: String, messageSeqs: List<Long>): Result<Unit> =
+        apiCall { client.sendReadReceipts(roomId, messageSeqs) }
+
+    override suspend fun removeFriend(userId: String): Result<Unit> =
+        mutate { client.removeFriend(userId) }
+
+    override suspend fun sendBlast(text: String, recipientIds: List<String>, id: String): Result<Unit> =
+        mutate { client.sendBlast(text, recipientIds, id) }
+
+    override suspend fun browseMusic(): Result<JsonObject> =
+        apiCall { client.browseMusic() }
+
+    override suspend fun getMusicPreview(clipId: String): Result<JsonObject> =
+        apiCall { client.getMusicPreview(clipId) }
+
+    override suspend fun fetchMusicClip(clipId: String): Result<JsonObject> =
+        apiCall { client.fetchMusicClip(clipId) }
+
+    override suspend fun getPhoneStatus(): Result<PhoneStatus> =
+        apiCall { client.getPhoneStatus() }
+
+    override suspend fun startPhoneVerification(number: String): Result<Unit> =
+        apiCall { client.startPhoneVerification(number) }
+
+    override suspend fun checkPhoneVerification(number: String, code: String): Result<Unit> =
+        apiCall { client.checkPhoneVerification(number, code) }
+
+    override suspend fun matchPhoneHashes(hashes: List<String>): Result<PhoneMatchResponse> =
+        apiCall { client.matchPhoneHashes(hashes) }
+
+    override suspend fun removePhoneNumber(): Result<Unit> =
+        apiCall { client.removePhoneNumber() }
+
+    override suspend fun logout(): Result<Unit> =
+        apiCall { client.logout() }
+
+    override suspend fun deleteAccount(): Result<Unit> =
+        apiCall { client.deleteAccount() }
+
+    override suspend fun searchGifs(query: String, apiKey: String?, limit: Int): Result<List<GifItem>> =
+        apiCall { searchApolloGifs(query = query, apiKey = apiKey, limit = limit) }
 
     companion object {
         const val ROOM_POLL_MS = 3_000L

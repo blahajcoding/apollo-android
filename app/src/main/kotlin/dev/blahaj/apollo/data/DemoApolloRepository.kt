@@ -1,6 +1,13 @@
 package dev.blahaj.apollo.data
 
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import dev.blahaj.apollo.client.EditEventOptions
+import dev.blahaj.apollo.client.GifItem
+import dev.blahaj.apollo.client.MessagePhoto
+import dev.blahaj.apollo.client.PhoneMatchResponse
+import dev.blahaj.apollo.client.PhoneStatus
+import dev.blahaj.apollo.client.searchGifs as searchApolloGifs
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import android.graphics.Bitmap
@@ -1017,6 +1024,119 @@ class DemoApolloRepository(
         val years = Period.between(date, today).years
         if (years < 18) throw IllegalArgumentException("Check your age.")
         return years
+    }
+
+    override suspend fun editEvent(o: EditEventOptions): Result<Unit> = runCatching {
+        val vis = o.visibility.trim().lowercase()
+        require(vis == "public" || vis == "private") { "Choose Public or Private." }
+        val newTitle = o.title.trim()
+        val newLocation = o.location.trim()
+        require(newTitle.isNotEmpty() && newLocation.isNotEmpty()) { "Title and location are required." }
+        val whenSeconds = epochSeconds(o.date)
+        _state.update { current ->
+            val st = current ?: return@update current
+            st.copy(
+                events = st.events.map { ev ->
+                    if (ev.id != o.eventId) ev
+                    else ev.copy(
+                        title = newTitle,
+                        location = newLocation,
+                        date = ApolloTime(whenSeconds),
+                        visibility = vis,
+                        latitude = o.latitude ?: ev.latitude,
+                        longitude = o.longitude ?: ev.longitude,
+                        revision = (ev.revision ?: 0L) + 1L,
+                    )
+                },
+            )
+        }
+    }
+
+    override suspend fun setNotificationRead(id: Long, read: Boolean): Result<Unit> = runCatching {
+        val key = id.toString()
+        _state.update { current ->
+            val st = current ?: return@update current
+            val updated = st.notifications.map { n -> if (n.id == key) n.copy(seen = read) else n }
+            st.copy(notifications = updated, unseenNotifications = updated.count { !it.seen })
+        }
+    }
+
+    override suspend fun markNotificationOpened(id: Long): Result<Unit> = setNotificationRead(id, true)
+
+    override suspend fun clearNotifications(through: Long): Result<Unit> = runCatching {
+        _state.update { current ->
+            val st = current ?: return@update current
+            val remaining = st.notifications.filter { (it.id.toLongOrNull() ?: Long.MAX_VALUE) > through }
+            st.copy(notifications = remaining, unseenNotifications = remaining.count { !it.seen })
+        }
+    }
+
+    override suspend fun voteStory(storyId: String, vote: Int): Result<Unit> = runCatching {
+        require(vote == -1 || vote == 0 || vote == 1) { "Invalid vote." }
+        _state.update { current ->
+            val st = current ?: return@update current
+            st.copy(
+                stories = st.stories.map { s ->
+                    if (s.id != storyId) s
+                    else {
+                        val delta = vote - (s.vote ?: 0)
+                        s.copy(vote = vote, score = (s.score ?: 0) + delta)
+                    }
+                },
+            )
+        }
+    }
+
+    override suspend fun reportMessage(seq: Long, reason: String): Result<Unit> = Result.success(Unit)
+    override suspend fun reportStory(storyId: String, reason: String): Result<Unit> = Result.success(Unit)
+    override suspend fun reportProfile(userId: String, reason: String): Result<Unit> = Result.success(Unit)
+    override suspend fun reportEvent(eventId: String, reason: String): Result<Unit> = Result.success(Unit)
+
+    override suspend fun getMessagePhoto(seq: Long): Result<MessagePhoto> = runCatching {
+        val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        val out = java.io.ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        MessagePhoto(out.toByteArray(), "image/jpeg")
+    }
+
+    override suspend fun openViewOncePhoto(seq: Long): Result<MessagePhoto> = getMessagePhoto(seq)
+
+    override suspend fun sendDeliveryReceipts(messageSeqs: List<Long>): Result<Unit> = Result.success(Unit)
+    override suspend fun sendReadReceipts(roomId: String, messageSeqs: List<Long>): Result<Unit> = Result.success(Unit)
+
+    override suspend fun removeFriend(userId: String): Result<Unit> = cancelFriend(userId)
+
+    override suspend fun sendBlast(text: String, recipientIds: List<String>, id: String): Result<Unit> = runCatching {
+        require(text.isNotBlank()) { "Check text." }
+        require(recipientIds.isNotEmpty()) { "Choose at least one friend." }
+        _state.update { current ->
+            val st = current ?: return@update current
+            st.copy(blast = (st.blast ?: dev.blahaj.apollo.client.BlastStatus()).copy(nextAvailable = ApolloTime(clock() + 7L * 86400L)))
+        }
+    }
+
+    override suspend fun browseMusic(): Result<JsonObject> =
+        Result.failure(IllegalStateException("Music is not available yet."))
+    override suspend fun getMusicPreview(clipId: String): Result<JsonObject> =
+        Result.failure(IllegalStateException("Music is not available yet."))
+    override suspend fun fetchMusicClip(clipId: String): Result<JsonObject> =
+        Result.failure(IllegalStateException("Music is not available yet."))
+
+    override suspend fun getPhoneStatus(): Result<PhoneStatus> =
+        Result.success(PhoneStatus(available = false, verified = false))
+    override suspend fun startPhoneVerification(number: String): Result<Unit> =
+        Result.failure(IllegalStateException("Phone verification is not available yet."))
+    override suspend fun checkPhoneVerification(number: String, code: String): Result<Unit> =
+        Result.failure(IllegalStateException("Phone verification is not available yet."))
+    override suspend fun matchPhoneHashes(hashes: List<String>): Result<PhoneMatchResponse> =
+        Result.success(PhoneMatchResponse())
+    override suspend fun removePhoneNumber(): Result<Unit> = Result.success(Unit)
+
+    override suspend fun logout(): Result<Unit> = Result.success(Unit)
+    override suspend fun deleteAccount(): Result<Unit> = Result.success(Unit)
+
+    override suspend fun searchGifs(query: String, apiKey: String?, limit: Int): Result<List<GifItem>> = runCatching {
+        searchApolloGifs(query = query, apiKey = apiKey, limit = limit)
     }
 
     private fun parseSongLink(raw: String): String {

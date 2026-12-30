@@ -1,6 +1,12 @@
 package dev.blahaj.apollo.data
 
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import dev.blahaj.apollo.client.EditEventOptions
+import dev.blahaj.apollo.client.GifItem
+import dev.blahaj.apollo.client.MessagePhoto
+import dev.blahaj.apollo.client.PhoneMatchResponse
+import dev.blahaj.apollo.client.PhoneStatus
 import dev.blahaj.apollo.client.AppState
 import dev.blahaj.apollo.client.ChatActivity
 import dev.blahaj.apollo.client.ProfilePrivacy
@@ -272,4 +278,64 @@ interface ApolloRepository {
         invitees: List<String>? = null,
     ): Result<Unit>
     suspend fun cancelEvent(eventId: String, revision: Long? = null): Result<Unit>
+    suspend fun editEvent(o: EditEventOptions): Result<Unit> =
+        Result.failure(UnsupportedOperationException("editEvent"))
+
+    suspend fun setNotificationRead(id: Long, read: Boolean): Result<Unit> =
+        Result.failure(UnsupportedOperationException("setNotificationRead"))
+    suspend fun markNotificationOpened(id: Long): Result<Unit> =
+        Result.failure(UnsupportedOperationException("markNotificationOpened"))
+    suspend fun clearNotifications(through: Long): Result<Unit> =
+        Result.failure(UnsupportedOperationException("clearNotifications"))
+
+    suspend fun voteStory(storyId: String, vote: Int): Result<Unit> =
+        Result.failure(UnsupportedOperationException("voteStory"))
+
+    suspend fun reportMessage(seq: Long, reason: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("reportMessage"))
+    suspend fun reportStory(storyId: String, reason: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("reportStory"))
+    suspend fun reportProfile(userId: String, reason: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("reportProfile"))
+    suspend fun reportEvent(eventId: String, reason: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("reportEvent"))
+
+    suspend fun getMessagePhoto(seq: Long): Result<MessagePhoto> =
+        Result.failure(UnsupportedOperationException("getMessagePhoto"))
+    suspend fun openViewOncePhoto(seq: Long): Result<MessagePhoto> =
+        Result.failure(UnsupportedOperationException("openViewOncePhoto"))
+    suspend fun sendDeliveryReceipts(messageSeqs: List<Long>): Result<Unit> =
+        Result.failure(UnsupportedOperationException("sendDeliveryReceipts"))
+    suspend fun sendReadReceipts(roomId: String, messageSeqs: List<Long>): Result<Unit> =
+        Result.failure(UnsupportedOperationException("sendReadReceipts"))
+
+    suspend fun removeFriend(userId: String): Result<Unit> = cancelFriend(userId)
+
+    suspend fun sendBlast(text: String, recipientIds: List<String>, id: String = UUID.randomUUID().toString()): Result<Unit> =
+        Result.failure(UnsupportedOperationException("sendBlast"))
+
+    suspend fun browseMusic(): Result<JsonObject> =
+        Result.failure(UnsupportedOperationException("browseMusic"))
+    suspend fun getMusicPreview(clipId: String): Result<JsonObject> =
+        Result.failure(UnsupportedOperationException("getMusicPreview"))
+    suspend fun fetchMusicClip(clipId: String): Result<JsonObject> =
+        Result.failure(UnsupportedOperationException("fetchMusicClip"))
+
+    suspend fun getPhoneStatus(): Result<PhoneStatus> =
+        Result.failure(UnsupportedOperationException("getPhoneStatus"))
+    suspend fun startPhoneVerification(number: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("startPhoneVerification"))
+    suspend fun checkPhoneVerification(number: String, code: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("checkPhoneVerification"))
+    suspend fun matchPhoneHashes(hashes: List<String>): Result<PhoneMatchResponse> =
+        Result.failure(UnsupportedOperationException("matchPhoneHashes"))
+    suspend fun removePhoneNumber(): Result<Unit> =
+        Result.failure(UnsupportedOperationException("removePhoneNumber"))
+
+    suspend fun logout(): Result<Unit> = Result.success(Unit)
+    suspend fun deleteAccount(): Result<Unit> =
+        Result.failure(UnsupportedOperationException("deleteAccount"))
+
+    suspend fun searchGifs(query: String, apiKey: String? = null, limit: Int = 20): Result<List<GifItem>> =
+        Result.success(emptyList())
 }
