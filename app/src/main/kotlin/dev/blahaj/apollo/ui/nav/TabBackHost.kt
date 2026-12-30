@@ -159,7 +159,6 @@ fun TabBackHost(
                                 translationY = progress * (dragY / size.height).coerceIn(-1f, 1f) * size.height * 0.05f
                                 scaleX = scale
                                 scaleY = scale
-                                alpha = lerp(1f, 0.85f, (progress - 0.6f).coerceAtLeast(0f) / 0.4f)
                                 clip = true
                                 shape = GenericShape { sz, _ ->
                                     addRoundRect(RoundRect(0f, 0f, sz.width, sz.height, CornerRadius(corner)))
