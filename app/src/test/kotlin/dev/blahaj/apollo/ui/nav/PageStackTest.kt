@@ -2,7 +2,15 @@ package dev.blahaj.apollo.ui.nav
 
 import androidx.activity.BackEventCompat
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -176,5 +184,36 @@ class PageStackTest : ScreenshotTest() {
         }
         frames(40)
         compose.onRoot().captureRoboImage("../.crew/shots/back_gesture.png")
+    }
+
+    @Test
+    fun postedStoryLandsInItsRing() {
+        var origins: ZoomOrigins? = null
+        stack.add(Route.PhotoEditor("d"))
+        compose.setContent {
+            ApolloTheme {
+                PageStack(stack.toList(), { PageMotion.Slide }, { null }, onBack = {}) { route ->
+                    origins = LocalZoomOrigins.current
+                    if (route == Route.Main) {
+                        Box(Modifier.fillMaxSize().background(Color.DarkGray)) {
+                            Box(Modifier.padding(start = 24.dp, top = 240.dp).size(80.dp).zoomOrigin("story-me"))
+                        }
+                    } else {
+                        Box(Modifier.fillMaxSize().background(Color.Red))
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread {
+            origins!!.landing = "story-me"
+            stack.removeAt(1)
+        }
+        frames(18)
+        compose.onRoot().captureRoboImage("../.crew/shots/posted_landing.png")
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(null, origins!!.landing)
     }
 }

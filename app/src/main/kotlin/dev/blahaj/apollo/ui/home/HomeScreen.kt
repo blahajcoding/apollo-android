@@ -465,11 +465,7 @@ fun HomeContent(
                                                         tile.note?.let { note -> { onNoteClick(note) } }
                                                     },
                                                     onAdd = onAddStory,
-                                                    modifier = if (tile.story != null) {
-                                                        Modifier.zoomOrigin("story-${tile.owner.id}")
-                                                    } else {
-                                                        Modifier
-                                                    },
+                                                    modifier = Modifier.zoomOrigin("story-${tile.owner.id}"),
                                                     revision = tile.owner.revision,
                                                 )
                                             }

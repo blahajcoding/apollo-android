@@ -22,6 +22,7 @@ data class StoryLayer(
     val font: Int = 0,
     val ink: Int = 0,
     val align: Int = 1,
+    val backdrop: Int = BACKDROP_NONE,
 )
 
 @Serializable
@@ -109,7 +110,7 @@ fun shouldSendTextOnly(draft: StoryDraft): Boolean {
     if (draft.backgroundImagePath != null || draft.layout != null) return false
     val layer = draft.layers.singleOrNull() ?: return false
     if (layer.kind != LAYER_TEXT) return false
-    if (layer.font != 0 || layer.ink != 0 || layer.align != 1) return false
+    if (layer.font != 0 || layer.ink != 0 || layer.align != 1 || layer.backdrop != BACKDROP_NONE) return false
     if (abs(layer.x - 0.5) > 0.0001 || abs(layer.y - 0.5) > 0.0001) return false
     if (abs(layer.scale - 1.0) > 0.0001 || abs(layer.rotation) > 0.0001) return false
     return !layer.text.isNullOrBlank()
@@ -161,6 +162,7 @@ const val POLL_WIDTH_FRACTION = 0.62f
 const val TEXT_SIZE_FRACTION = 0.08f
 const val PHOTO_LAYER_WIDTH_FRACTION = 0.55f
 const val LAYOUT_CAPTION_SIZE_FRACTION = 0.062f
+const val LAYOUT_CAPTION_WIDTH = 0.8f
 
 fun layerTextSizePx(canvasWidth: Float, scale: Double, font: Int): Float {
     val weightFactor = when (font) {
@@ -198,7 +200,7 @@ sealed interface BakeItem {
         val font: Int,
         val ink: Int,
         val align: Int,
-        val plate: Boolean,
+        val backdrop: Int,
     ) : BakeItem
     data class PhotoItem(
         val path: String,
@@ -229,7 +231,6 @@ fun bakePlan(draft: StoryDraft): BakePlan {
         )
         else -> BakeBackground.Ember
     }
-    val hasPhotoBackdrop = background !is BakeBackground.Ember
     val items = draft.layers.mapNotNull { layer ->
         when (layer.kind) {
             LAYER_TEXT -> layer.text?.takeIf { it.isNotBlank() }?.let { text ->
@@ -242,7 +243,7 @@ fun bakePlan(draft: StoryDraft): BakePlan {
                     font = layer.font,
                     ink = layer.ink,
                     align = layer.align,
-                    plate = hasPhotoBackdrop,
+                    backdrop = layer.backdrop,
                 )
             }
             LAYER_PHOTO -> layer.imagePath?.let { path ->

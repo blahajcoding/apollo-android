@@ -63,15 +63,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.blahaj.apollo.R
 import dev.blahaj.apollo.ui.nav.PageBackHandler
@@ -84,13 +78,9 @@ import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.MediaIconButton
 import dev.blahaj.apollo.ui.nav.Route
 import dev.blahaj.apollo.ui.theme.MediaColors
-import dev.blahaj.apollo.ui.theme.PlainFamily
-import dev.blahaj.apollo.ui.theme.StoryClassic
-import dev.blahaj.apollo.ui.theme.StoryHeavy
 import dev.blahaj.apollo.ui.theme.StoryInks
 import dev.blahaj.apollo.ui.theme.emberBrush
 import java.io.File
-import kotlin.math.min
 
 @Composable
 fun TextStoryScreen() {
@@ -167,17 +157,10 @@ fun StoryTextEditor(
             .imePadding(),
     ) {
         val storyWidth = maxWidth
-        val cappedFontScale = min(density.fontScale, 1.3f)
-        // The same size it gets on the story, so nothing jumps when typing is done.
-        val fontSize = (layerTextSizePx(storyWidth.value, 1.0, text.font) * cappedFontScale / density.fontScale).sp
-        val textStyle = storyFontStyle(text.font, fontSize).copy(
-            color = StoryInks.getOrElse(text.ink) { StoryInks.first() }.second,
-            textAlign = when (text.align) {
-                0 -> TextAlign.Start
-                2 -> TextAlign.End
-                else -> TextAlign.Center
-            },
-        )
+        val look = textLook(text.ink, text.backdrop)
+        val storyWidthPx = with(density) { storyWidth.toPx() }
+        // The same style and size it gets on the story, so nothing jumps when typing is done.
+        val textStyle = storyTextStyle(text.font, text.align, look, layerTextSizePx(storyWidthPx, 1.0, text.font), density)
         val side by animateFloatAsState(
             targetValue = (text.align - 1).toFloat(),
             animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
@@ -192,10 +175,10 @@ fun StoryTextEditor(
         ) {
             Box(
                 modifier = Modifier
-                    .onSizeChanged { text.plateWidth = it.width / with(density) { storyWidth.toPx() } }
-                    .clip(RoundedCornerShape((storyWidth.value * 0.06f).dp))
-                    .background(textPlateColor(text.ink))
-                    .padding(horizontal = (storyWidth.value * 0.035f).dp, vertical = (storyWidth.value * 0.02f).dp),
+                    .onSizeChanged { text.plateWidth = it.width / storyWidthPx }
+                    .clip(RoundedCornerShape(storyWidth * TEXT_CORNER))
+                    .background(look.plate ?: Color.Transparent)
+                    .padding(horizontal = storyWidth * TEXT_PAD_X, vertical = storyWidth * TEXT_PAD_Y),
             ) {
                 BasicTextField(
                     value = value,
@@ -203,7 +186,7 @@ fun StoryTextEditor(
                     textStyle = textStyle,
                     cursorBrush = SolidColor(textStyle.color),
                     modifier = Modifier
-                        .widthIn(min = 12.dp, max = storyWidth * 0.82f)
+                        .widthIn(min = 12.dp, max = storyWidth * TEXT_MAX_WIDTH)
                         .width(IntrinsicSize.Max)
                         .focusRequester(focusRequester)
                         .semantics { contentDescription = "Story text" },
@@ -271,7 +254,7 @@ fun StoryTextEditor(
                         MentionChip(person = person, onClick = { text.insertMention(person) })
                     }
                 }
-            } else if (text.stripVisible) {
+            } else {
                 ColourStrip(selected = text.ink, onSelect = { text.ink = it })
             }
             Spacer(Modifier.height(8.dp))
@@ -305,32 +288,15 @@ fun StoryTextEditor(
                     onClick = { text.align = (text.align + 1) % 3 },
                 )
                 Spacer(Modifier.size(8.dp))
-                ToolCircleButton(
-                    icon = R.drawable.ic_palette,
-                    label = if (text.stripVisible) "Hide colours" else "Show colours",
-                    selected = text.stripVisible,
-                    onClick = { text.stripVisible = !text.stripVisible },
+                BackdropCircleButton(
+                    text = text,
+                    onClick = { text.backdrop = (text.backdrop + 1) % StoryBackdropNames.size },
                 )
                 Spacer(Modifier.size(8.dp))
                 FontCircleButton(fontIndex = text.font, onClick = { text.font = (text.font + 1) % StoryFontNames.size })
             }
         }
     }
-}
-
-private fun storyFontStyle(fontIndex: Int, size: TextUnit): TextStyle = when (fontIndex) {
-    0 -> TextStyle(fontFamily = StoryClassic, fontWeight = FontWeight.SemiBold, fontSize = size, lineHeight = size * 1.16f)
-    1 -> TextStyle(fontFamily = StoryHeavy, fontWeight = FontWeight.Black, fontSize = size, lineHeight = size * 1.12f)
-    2 -> TextStyle(
-        fontFamily = FontFamily.Serif,
-        fontWeight = FontWeight.SemiBold,
-        fontStyle = FontStyle.Italic,
-        fontSize = size,
-        lineHeight = size * 1.16f,
-    )
-    3 -> TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = size, lineHeight = size * 1.16f)
-    4 -> TextStyle(fontFamily = PlainFamily, fontWeight = FontWeight.Medium, fontSize = size, lineHeight = size * 1.16f)
-    else -> TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal, fontSize = size, lineHeight = size * 1.16f)
 }
 
 @Composable
@@ -440,11 +406,35 @@ private fun ToolCircleButton(
     }
 }
 
+/** Changes what is behind the words, and shows the choice in its own colours. */
+@Composable
+private fun BackdropCircleButton(text: StoryTextState, onClick: () -> Unit) {
+    val plate = textLook(text.ink, text.backdrop).plate
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(plate ?: MediaColors.control)
+            .then(if (plate != null) Modifier.border(2.dp, Color.White, CircleShape) else Modifier)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                contentDescription = "Text background: ${StoryBackdropNames[text.backdrop]}. Tap to change"
+                liveRegion = LiveRegionMode.Polite
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(if (plate != null) R.drawable.ic_drop_filled else R.drawable.ic_drop),
+            contentDescription = null,
+            tint = if (plate != null) readableOn(plate) else Color.White,
+            modifier = Modifier.size(24.dp),
+        )
+    }
+}
+
 @Composable
 private fun FontCircleButton(fontIndex: Int, onClick: () -> Unit) {
     val density = LocalDensity.current
-    val capped = min(density.fontScale, 1.3f)
-    val glyphSize = (20f * capped / density.fontScale).sp
     val name = StoryFontNames.getOrElse(fontIndex) { StoryFontNames.first() }
     Box(
         modifier = Modifier
@@ -460,8 +450,7 @@ private fun FontCircleButton(fontIndex: Int, onClick: () -> Unit) {
     ) {
         Text(
             text = "A",
-            style = storyFontStyle(fontIndex, glyphSize),
-            color = Color.White,
+            style = storyTextStyle(fontIndex, 1, TextLook(Color.White, Color.Black), with(density) { 20.dp.toPx() }, density),
         )
     }
 }

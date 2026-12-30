@@ -67,7 +67,7 @@ class StoryDraftTest {
         val text = plan.items[0] as BakeItem.TextItem
         assertEquals("One", text.text)
         assertEquals(0.3, text.x, 0.0)
-        assertTrue(text.plate)
+        assertEquals(BACKDROP_NONE, text.backdrop)
         val photo = plan.items[1] as BakeItem.PhotoItem
         assertEquals("layer.jpg", photo.path)
         assertEquals(12.0, photo.rotation, 0.0)

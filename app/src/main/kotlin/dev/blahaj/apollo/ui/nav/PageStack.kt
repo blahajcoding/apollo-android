@@ -79,6 +79,9 @@ fun PageBackHandler(enabled: Boolean = true, onBack: () -> Unit) {
 /** Where things that grow into a page are on screen, by key. */
 class ZoomOrigins {
     internal val bounds = HashMap<String, Rect>()
+
+    /** Set just before leaving a page to make it shrink into that place instead of sliding away. */
+    var landing: String? = null
 }
 
 val LocalZoomOrigins = staticCompositionLocalOf<ZoomOrigins?> { null }
@@ -102,6 +105,7 @@ internal class Page(val id: String, val route: Route, shown: Float) {
     var direction by mutableFloatStateOf(1f)
     var dragY by mutableFloatStateOf(0f)
     var leaving by mutableStateOf(false)
+    var landing by mutableStateOf<String?>(null)
 }
 
 @Stable
@@ -252,7 +256,10 @@ internal fun PageStack(
                     LaunchedEffect(page, page.leaving, moveSpec) {
                         if (page.leaving) {
                             keyboard?.hide()
-                            page.shown.animateTo(0f, moveSpec)
+                            page.landing = origins.landing
+                            origins.landing = null
+                            // Slower when it lands somewhere, so the eye can follow it there.
+                            page.shown.animateTo(0f, if (page.landing != null && !reduced) spring(dampingRatio = 1f, stiffness = 180f) else moveSpec)
                             state.gone(page)
                         } else {
                             page.shown.animateTo(1f, moveSpec)
@@ -264,7 +271,7 @@ internal fun PageStack(
                             if (!state.isInUse(page.id)) holder.removeState(page.id)
                         }
                     }
-                    val motion = motionFor(page.route)
+                    val motion = if (page.landing != null) PageMotion.Zoom else motionFor(page.route)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -277,7 +284,7 @@ internal fun PageStack(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    movePage(page, motion, deviceCorner, rtl, reduced, zoomKey(page.route)?.let { origins.bounds[it] })
+                                    movePage(page, motion, deviceCorner, rtl, reduced, (page.landing ?: zoomKey(page.route))?.let { origins.bounds[it] })
                                 }
                                 .then(if (onTop) Modifier else Modifier.untouchable()),
                         ) {

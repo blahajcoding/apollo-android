@@ -55,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalFloatingToolbar
 import androidx.compose.material3.toShape
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
@@ -96,17 +97,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import dev.blahaj.apollo.R
+import dev.blahaj.apollo.ui.nav.LocalZoomOrigins
 import dev.blahaj.apollo.ui.nav.PageBackHandler
 import dev.blahaj.apollo.data.Photos
 import dev.blahaj.apollo.data.userMessage
@@ -124,14 +123,12 @@ import dev.blahaj.apollo.ui.nav.Route
 import dev.blahaj.apollo.ui.nav.Tab
 import dev.blahaj.apollo.ui.theme.LayoutBackgrounds
 import dev.blahaj.apollo.ui.theme.MediaColors
-import dev.blahaj.apollo.ui.theme.StoryInks
 import dev.blahaj.apollo.ui.theme.emberBrush
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.min
 
 fun backgroundBitmapKey(path: String, rotation: Int, mirrored: Boolean): String = "$path|$rotation|$mirrored"
 
@@ -186,6 +183,7 @@ fun PhotoEditorScreen(draftId: String) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    val zoomOrigins = LocalZoomOrigins.current
     val config = LocalConfiguration.current
     val compact = config.screenHeightDp < 700
     val store = remember(context) { StoryDraftStore(File(context.filesDir, "story_drafts")) }
@@ -344,7 +342,7 @@ fun PhotoEditorScreen(draftId: String) {
         }
         val layer = current.layers.firstOrNull { it.id == id } ?: return
         if (layer.kind == LAYER_TEXT) {
-            typing = StoryTextState(layer.text.orEmpty(), layer.font, layer.align, layer.ink, layer.id)
+            typing = StoryTextState(layer.text.orEmpty(), layer.font, layer.align, layer.ink, layer.backdrop, layer.id)
         }
     }
 
@@ -371,16 +369,12 @@ fun PhotoEditorScreen(draftId: String) {
                     posting = false
                     posted = true
                     audience.lastPublic = current.isPublic
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    snackbar.show(
-                        when {
-                            story.olderVersion -> "Your story was already posted before your last changes."
-                            repo.isDemo -> "Story posted (demo)"
-                            else -> "Story posted"
-                        },
-                    )
-                    delay(600L)
+                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    if (story.olderVersion) snackbar.show("Your story was already posted before your last changes.")
+                    delay(POSTED_MOMENT_MS)
                     store.delete(current)
+                    // It flies into your own ring on the home screen.
+                    zoomOrigins?.landing = repo.me.value?.let { "story-${it.id}" }
                     nav.replaceWith(Route.Main)
                     nav.selectTab(Tab.Chats)
                 },
@@ -388,7 +382,7 @@ fun PhotoEditorScreen(draftId: String) {
                     failedAttempt = attempt
                     posting = false
                     postError = error.userMessage()
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    haptics.performHapticFeedback(HapticFeedbackType.Reject)
                 },
             )
         }
@@ -750,9 +744,11 @@ fun PhotoEditorContent(
     var guideX by remember { mutableStateOf(false) }
     var guideY by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf(false) }
-    val hasPhotoBackdrop = draft.layout != null || draft.backgroundImagePath != null
     val selectedLayer = draft.layers.firstOrNull { it.id == state.selectedId }
     val selectedPoll = state.selectedId == POLL_SELECTION_ID && draft.poll != null
+
+    val canvasScale by animateFloatAsState(if (state.posted) 0.88f else 1f, MaterialTheme.motionScheme.slowSpatialSpec(), label = "postedCanvas")
+    val toolsAlpha by animateFloatAsState(if (state.posted) 0f else 1f, MaterialTheme.motionScheme.fastEffectsSpec(), label = "postedTools")
 
     BoxWithConstraints(modifier = modifier.fillMaxSize().background(Color.Black)) {
         val canvasW = minOf(maxWidth, maxHeight * 9f / 16f)
@@ -764,6 +760,10 @@ fun PhotoEditorContent(
             modifier = Modifier
                 .align(Alignment.Center)
                 .size(canvasW, canvasH)
+                .graphicsLayer {
+                    scaleX = canvasScale
+                    scaleY = canvasScale
+                }
                 .clip(RoundedCornerShape(28.dp))
                 .background(Color.Black)
                 .pointerInput(Unit) {
@@ -820,7 +820,6 @@ fun PhotoEditorContent(
                     canvasH = canvasH,
                     canvasPxW = canvasPxW,
                     canvasPxH = canvasPxH,
-                    showPlate = hasPhotoBackdrop,
                     bitmaps = state.previewBitmaps,
                     callbacks = callbacks,
                     onGuides = { gx, gy, del ->
@@ -867,181 +866,195 @@ fun PhotoEditorContent(
 
         if (state.typing) return@BoxWithConstraints
 
-        if (deleteTarget) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 120.dp)
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(MediaColors.danger),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_delete),
-                    contentDescription = "Drop here to delete",
-                    tint = Color.White,
-                    modifier = Modifier.size(32.dp),
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = EDITOR_MARGIN, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MediaIconButton(
-                icon = R.drawable.ic_arrow_back,
-                label = "Back",
-                onClick = callbacks.onBack,
-                enabled = !state.posting && !state.posted,
-            )
-            if (state.isDemo) DemoChip(media = true)
-            MediaIconButton(
-                icon = R.drawable.ic_group_add,
-                label = "Invite collaborators, not available on Android",
-                onClick = callbacks.onCollaboratorsUnsupported,
-                enabled = !state.posting && !state.posted,
-            )
-            Spacer(Modifier.weight(1f))
-            MediaIconButton(
-                icon = R.drawable.ic_close,
-                label = "Close editor",
-                onClick = callbacks.onClose,
-                enabled = !state.posting && !state.posted,
+        if (state.posted) {
+            Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = 0.45f * (1f - toolsAlpha)) })
+            PostedMoment(
+                label = when {
+                    state.isDemo -> "Story posted (demo)"
+                    draft.isPublic -> "Posted publicly"
+                    else -> "Posted to friends"
+                },
+                modifier = Modifier.align(Alignment.Center),
             )
         }
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = EDITOR_MARGIN),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            VerticalFloatingToolbar(
-                expanded = true,
-                colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
-                    toolbarContainerColor = MediaColors.control,
-                    toolbarContentColor = Color.White,
-                ),
-                shape = RoundedCornerShape(50),
-                contentPadding = PaddingValues(0.dp),
-                modifier = Modifier.width(48.dp),
-            ) {
-                RailButton(R.drawable.ic_text_fields, "Add text", !state.posting && !state.posted, callbacks.onAddText)
-                RailButton(R.drawable.ic_add_photo_alternate, "Add photo", !state.posting && !state.posted, callbacks.onAddPhoto)
-                if (!state.compact) {
-                    RailButton(R.drawable.ic_dashboard_customize, "Screenshot layout", !state.posting && !state.posted, callbacks.onOpenLayout)
-                }
-                RailButton(R.drawable.ic_bar_chart, "Add poll", !state.posting && !state.posted, callbacks.onOpenPoll)
-                RailButton(R.drawable.ic_music_note, "Add music", !state.posting && !state.posted, callbacks.onOpenMusic)
-                if (!state.compact) {
-                    RailButton(R.drawable.ic_alternate_email, "Mention someone", !state.posting && !state.posted, callbacks.onOpenMention)
-                }
-                Box {
-                    RailButton(R.drawable.ic_more_horiz, "More options", !state.posting && !state.posted, callbacks.onOpenMore)
-                    menu?.invoke()
-                }
-            }
-            if (state.canUndo) {
-                MediaIconButton(
-                    icon = R.drawable.ic_undo,
-                    label = "Undo",
-                    onClick = callbacks.onUndo,
-                    enabled = !state.posting && !state.posted,
-                )
-            } else {
-                // Keeps the tools where they are when Undo appears.
-                Spacer(Modifier.size(48.dp))
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(EDITOR_MARGIN),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if ((selectedLayer != null || selectedPoll) && !state.posting && !state.posted) {
-                Row(
+        if (toolsAlpha == 0f) return@BoxWithConstraints
+        Box(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = toolsAlpha }) {
+            if (deleteTarget) {
+                Box(
                     modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(MediaColors.control),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 120.dp)
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(MediaColors.danger),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    val canEdit = selectedPoll || selectedLayer?.kind == LAYER_TEXT
-                    if (canEdit) {
-                        PillAction(R.drawable.ic_edit, if (selectedPoll) "Edit poll" else "Edit text", callbacks.onEditSelected)
-                    }
-                    if (!selectedPoll) {
-                        PillAction(R.drawable.ic_arrow_upward, "Bring forward", callbacks.onBringForward)
-                    }
-                    PillAction(R.drawable.ic_delete, "Delete layer", callbacks.onDeleteSelected)
+                    Icon(
+                        painter = painterResource(R.drawable.ic_delete),
+                        contentDescription = "Drop here to delete",
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp),
+                    )
                 }
             }
-            state.postError?.let { message ->
-                SwipeAway(onDismiss = callbacks.onDismissError) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(28.dp))
-                            .background(MediaColors.control)
-                            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_error),
-                            contentDescription = null,
-                            tint = MediaColors.downvote,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(
-                            shapes = ButtonDefaults.shapes(),
-                            onClick = callbacks.onPost,
-                            enabled = !state.posting,
-                        ) {
-                            Text("Try again", color = Color.White)
-                        }
-                    }
-                }
-            }
+
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = EDITOR_MARGIN, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AudiencePill(
-                    isPublic = draft.isPublic,
+                MediaIconButton(
+                    icon = R.drawable.ic_arrow_back,
+                    label = "Back",
+                    onClick = callbacks.onBack,
                     enabled = !state.posting && !state.posted,
-                    onChange = callbacks.onAudienceChange,
-                    modifier = Modifier.weight(1f),
                 )
-                PostStoryButton(
-                    posting = state.posting,
-                    posted = state.posted,
-                    enabled = canPostEnabled(draft) && !state.posting && !state.posted,
-                    onClick = callbacks.onPost,
+                if (state.isDemo) DemoChip(media = true)
+                MediaIconButton(
+                    icon = R.drawable.ic_group_add,
+                    label = "Invite collaborators, not available on Android",
+                    onClick = callbacks.onCollaboratorsUnsupported,
+                    enabled = !state.posting && !state.posted,
                 )
+                Spacer(Modifier.weight(1f))
+                MediaIconButton(
+                    icon = R.drawable.ic_close,
+                    label = "Close editor",
+                    onClick = callbacks.onClose,
+                    enabled = !state.posting && !state.posted,
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = EDITOR_MARGIN),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                VerticalFloatingToolbar(
+                    expanded = true,
+                    colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
+                        toolbarContainerColor = MediaColors.control,
+                        toolbarContentColor = Color.White,
+                    ),
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.width(48.dp),
+                ) {
+                    RailButton(R.drawable.ic_text_fields, "Add text", !state.posting && !state.posted, callbacks.onAddText)
+                    RailButton(R.drawable.ic_add_photo_alternate, "Add photo", !state.posting && !state.posted, callbacks.onAddPhoto)
+                    if (!state.compact) {
+                        RailButton(R.drawable.ic_dashboard_customize, "Screenshot layout", !state.posting && !state.posted, callbacks.onOpenLayout)
+                    }
+                    RailButton(R.drawable.ic_bar_chart, "Add poll", !state.posting && !state.posted, callbacks.onOpenPoll)
+                    RailButton(R.drawable.ic_music_note, "Add music", !state.posting && !state.posted, callbacks.onOpenMusic)
+                    if (!state.compact) {
+                        RailButton(R.drawable.ic_alternate_email, "Mention someone", !state.posting && !state.posted, callbacks.onOpenMention)
+                    }
+                    Box {
+                        RailButton(R.drawable.ic_more_horiz, "More options", !state.posting && !state.posted, callbacks.onOpenMore)
+                        menu?.invoke()
+                    }
+                }
+                if (state.canUndo) {
+                    MediaIconButton(
+                        icon = R.drawable.ic_undo,
+                        label = "Undo",
+                        onClick = callbacks.onUndo,
+                        enabled = !state.posting && !state.posted,
+                    )
+                } else {
+                    // Keeps the tools where they are when Undo appears.
+                    Spacer(Modifier.size(48.dp))
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(EDITOR_MARGIN),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if ((selectedLayer != null || selectedPoll) && !state.posting && !state.posted) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MediaColors.control),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val canEdit = selectedPoll || selectedLayer?.kind == LAYER_TEXT
+                        if (canEdit) {
+                            PillAction(R.drawable.ic_edit, if (selectedPoll) "Edit poll" else "Edit text", callbacks.onEditSelected)
+                        }
+                        if (!selectedPoll) {
+                            PillAction(R.drawable.ic_arrow_upward, "Bring forward", callbacks.onBringForward)
+                        }
+                        PillAction(R.drawable.ic_delete, "Delete layer", callbacks.onDeleteSelected)
+                    }
+                }
+                state.postError?.let { message ->
+                    SwipeAway(onDismiss = callbacks.onDismissError) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(28.dp))
+                                .background(MediaColors.control)
+                                .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_error),
+                                contentDescription = null,
+                                tint = MediaColors.downvote,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                shapes = ButtonDefaults.shapes(),
+                                onClick = callbacks.onPost,
+                                enabled = !state.posting,
+                            ) {
+                                Text("Try again", color = Color.White)
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AudiencePill(
+                        isPublic = draft.isPublic,
+                        enabled = !state.posting && !state.posted,
+                        onChange = callbacks.onAudienceChange,
+                        modifier = Modifier.weight(1f),
+                    )
+                    PostStoryButton(
+                        posting = state.posting,
+                        posted = state.posted,
+                        enabled = canPostEnabled(draft) && !state.posting && !state.posted,
+                        onClick = callbacks.onPost,
+                    )
+                }
             }
         }
     }
@@ -1218,8 +1231,8 @@ private fun EditorLayoutScene(
                 modifier = Modifier
                     .size(imageWidth, imageHeight)
                     .offset(x = w * geometry.imageX - imageWidth / 2f, y = h * geometry.imageY - imageHeight / 2f)
-                    .clip(RoundedCornerShape((w.value * 0.045f).dp))
-                    .graphicsLayer { rotationZ = geometry.rotation },
+                    .graphicsLayer { rotationZ = geometry.rotation }
+                    .clip(RoundedCornerShape((w.value * 0.045f).dp)),
             ) {
                 Image(
                     bitmap = bitmap,
@@ -1231,18 +1244,11 @@ private fun EditorLayoutScene(
         }
         if (layout.caption.isNotBlank()) {
             val density = LocalDensity.current
-            val capped = min(density.fontScale, 1.3f)
-            val fontSize = (w.value * LAYOUT_CAPTION_SIZE_FRACTION * capped / density.fontScale).sp
             Text(
                 text = layout.caption,
-                style = MaterialTheme.typography.titleMediumEmphasized.copy(
-                    fontSize = fontSize,
-                    lineHeight = fontSize * 1.16f,
-                    textAlign = TextAlign.Center,
-                ),
-                color = palette.ink,
+                style = layoutCaptionStyle(palette.ink, with(density) { w.toPx() }, density),
                 modifier = Modifier
-                    .widthIn(max = w * 0.8f)
+                    .widthIn(max = w * LAYOUT_CAPTION_WIDTH)
                     .centerAt(w * geometry.captionX, h * geometry.captionY),
             )
         }
@@ -1257,7 +1263,6 @@ private fun EditorLayerItem(
     canvasH: Dp,
     canvasPxW: Float,
     canvasPxH: Float,
-    showPlate: Boolean,
     bitmaps: Map<String, ImageBitmap>,
     callbacks: EditorCallbacks,
     onGuides: (Boolean, Boolean, Boolean) -> Unit,
@@ -1339,35 +1344,17 @@ private fun EditorLayerItem(
         return
     }
 
-    val inkColor = StoryInks.getOrElse(layer.ink) { StoryInks.first() }.second
-    val basePx = layerTextSizePx(canvasPxW, 1.0, layer.font)
-    val cappedScale = min(density.fontScale, 1.3f)
-    val fontSize = (basePx * cappedScale / (density.density * density.fontScale)).sp
-    val textAlign = when (layer.align) {
-        0 -> TextAlign.Start
-        2 -> TextAlign.End
-        else -> TextAlign.Center
-    }
-    val padH = (canvasW.value * 0.035f).dp
-    val padV = (canvasW.value * 0.02f).dp
+    val look = textLook(layer.ink, layer.backdrop)
     Box(
         modifier = gestureModifier
-            .clip(RoundedCornerShape((canvasW.value * 0.06f).dp))
-            .background(if (showPlate) textPlateColor(layer.ink) else Color.Transparent)
-            .padding(horizontal = padH, vertical = padV),
+            .clip(RoundedCornerShape(canvasW * TEXT_CORNER))
+            .background(look.plate ?: Color.Transparent)
+            .padding(horizontal = canvasW * TEXT_PAD_X, vertical = canvasW * TEXT_PAD_Y),
     ) {
         Text(
             text = layer.text.orEmpty(),
-            style = androidx.compose.ui.text.TextStyle(
-                fontFamily = layerStyleFontFamily(layer.font),
-                fontWeight = layerStyleWeight(layer.font),
-                fontStyle = if (layerStyleItalic(layer.font)) FontStyle.Italic else FontStyle.Normal,
-                fontSize = fontSize,
-                lineHeight = fontSize * 1.12f,
-                color = inkColor,
-                textAlign = textAlign,
-            ),
-            modifier = Modifier.widthIn(max = canvasW * 0.82f),
+            style = storyTextStyle(layer.font, layer.align, look, layerTextSizePx(canvasPxW, 1.0, layer.font), density),
+            modifier = Modifier.widthIn(max = canvasW * TEXT_MAX_WIDTH),
         )
     }
 }

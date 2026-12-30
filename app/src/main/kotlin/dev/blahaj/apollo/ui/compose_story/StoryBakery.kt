@@ -10,20 +10,24 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.Typeface
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextPainter
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import dev.blahaj.apollo.data.Photos
 import dev.blahaj.apollo.ui.theme.EmberStops
 import dev.blahaj.apollo.ui.theme.LayoutBackgrounds
-import dev.blahaj.apollo.ui.theme.MediaColors
-import dev.blahaj.apollo.ui.theme.StoryHeavy
-import dev.blahaj.apollo.ui.theme.StoryInks
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Renders a draft to a 1080x1920 JPEG using the same fractional coordinates as the editor preview. */
 object StoryBakery {
@@ -31,6 +35,9 @@ object StoryBakery {
     const val HEIGHT = 1920
     const val UNREADABLE_PHOTO = "Couldn't read this photo. Add it again."
     private const val JPEG_QUALITY = 85
+
+    /** The canvas is measured in its own pixels, whatever phone it is made on. */
+    private val ONE_TO_ONE = Density(1f, 1f)
 
     /** Decode with [Photos] (sampled, EXIF-upright) and apply the front-camera mirror when needed. */
     suspend fun decodeDraftPhoto(
@@ -70,21 +77,22 @@ object StoryBakery {
         }
     }
 
-    private suspend fun renderBitmap(context: Context, draft: StoryDraft, width: Int = WIDTH, height: Int = HEIGHT): Bitmap {
+    internal suspend fun renderBitmap(context: Context, draft: StoryDraft, width: Int = WIDTH, height: Int = HEIGHT): Bitmap {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(bitmap)
             val plan = bakePlan(draft)
+            val text = TextMeasurer(createFontFamilyResolver(context), ONE_TO_ONE, LayoutDirection.Ltr)
             val w = width.toFloat()
             val h = height.toFloat()
             when (val background = plan.background) {
                 BakeBackground.Ember -> drawEmber(canvas, w, h)
                 is BakeBackground.Image -> drawPhotoBackground(context, canvas, background, w, h)
-                is BakeBackground.Screenshot -> drawScreenshotLayout(context, canvas, background, w, h)
+                is BakeBackground.Screenshot -> drawScreenshotLayout(context, canvas, text, background, w, h)
             }
             for (item in plan.items) {
                 when (item) {
-                    is BakeItem.TextItem -> drawTextItem(canvas, item, w, h)
+                    is BakeItem.TextItem -> drawTextItem(canvas, text, item, w, h)
                     is BakeItem.PhotoItem -> drawPhotoItem(context, canvas, item, w, h)
                 }
             }
@@ -153,6 +161,7 @@ object StoryBakery {
     private suspend fun drawScreenshotLayout(
         context: Context,
         canvas: Canvas,
+        text: TextMeasurer,
         background: BakeBackground.Screenshot,
         w: Float,
         h: Float,
@@ -180,13 +189,15 @@ object StoryBakery {
             }
         }
         if (layout.caption.isNotBlank()) {
-            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = palette.ink.toArgb()
-                textSize = w * LAYOUT_CAPTION_SIZE_FRACTION
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                textAlign = Paint.Align.CENTER
-            }
-            canvas.drawText(layout.caption, w * geometry.captionX, h * geometry.captionY, textPaint)
+            val caption = text.measure(
+                text = layout.caption,
+                style = layoutCaptionStyle(palette.ink, w, ONE_TO_ONE),
+                constraints = Constraints(maxWidth = (w * LAYOUT_CAPTION_WIDTH).roundToInt()),
+            )
+            canvas.save()
+            canvas.translate(w * geometry.captionX - caption.size.width / 2f, h * geometry.captionY - caption.size.height / 2f)
+            TextPainter.paint(ComposeCanvas(canvas), caption)
+            canvas.restore()
         }
     }
 
@@ -208,50 +219,26 @@ object StoryBakery {
         canvas.restore()
     }
 
-    private fun drawTextItem(canvas: Canvas, item: BakeItem.TextItem, w: Float, h: Float) {
-        val sizePx = layerTextSizePx(w, item.scale, item.font).coerceAtLeast(8f)
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = StoryInks[item.ink.coerceIn(StoryInks.indices)].second.toArgb()
-            textSize = sizePx
-            typeface = typefaceFor(item.font)
-        }
-        val maxWidth = w * 0.82f
-        val lines = wrapText(item.text, textPaint, maxWidth)
-        val lineHeight = sizePx * 1.12f
-        val blockWidth = lines.maxOfOrNull { textPaint.measureText(it) } ?: 0f
-        val blockHeight = lineHeight * lines.size
-        val cx = item.x.toFloat() * w
-        val cy = item.y.toFloat() * h
+    /** Laid out by the same engine and style as on screen, so faces, line breaks and emoji come out the same. */
+    private fun drawTextItem(canvas: Canvas, text: TextMeasurer, item: BakeItem.TextItem, w: Float, h: Float) {
+        val look = textLook(item.ink, item.backdrop)
+        val layout = text.measure(
+            text = item.text,
+            style = storyTextStyle(item.font, item.align, look, layerTextSizePx(w, 1.0, item.font), ONE_TO_ONE),
+            constraints = Constraints(maxWidth = (w * TEXT_MAX_WIDTH).roundToInt()),
+        )
+        val halfWidth = layout.size.width / 2f
+        val halfHeight = layout.size.height / 2f
         canvas.save()
-        canvas.rotate(item.rotation.toFloat(), cx, cy)
-        if (item.plate) {
-            val plate = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = textPlateColor(item.ink).toArgb() }
-            val padH = sizePx * 0.42f
-            val padV = sizePx * 0.24f
-            val rect = RectF(
-                cx - blockWidth / 2f - padH,
-                cy - blockHeight / 2f - padV,
-                cx + blockWidth / 2f + padH,
-                cy + blockHeight / 2f + padV,
-            )
-            canvas.drawRoundRect(rect, sizePx * 0.58f, sizePx * 0.58f, plate)
+        canvas.translate(item.x.toFloat() * w, item.y.toFloat() * h)
+        canvas.rotate(item.rotation.toFloat())
+        canvas.scale(item.scale.toFloat(), item.scale.toFloat())
+        look.plate?.let { plate ->
+            val rect = RectF(-halfWidth - w * TEXT_PAD_X, -halfHeight - w * TEXT_PAD_Y, halfWidth + w * TEXT_PAD_X, halfHeight + w * TEXT_PAD_Y)
+            canvas.drawRoundRect(rect, w * TEXT_CORNER, w * TEXT_CORNER, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = plate.toArgb() })
         }
-        val align = when (item.align) {
-            0 -> Paint.Align.LEFT
-            2 -> Paint.Align.RIGHT
-            else -> Paint.Align.CENTER
-        }
-        textPaint.textAlign = align
-        val x = when (align) {
-            Paint.Align.LEFT -> cx - blockWidth / 2f
-            Paint.Align.RIGHT -> cx + blockWidth / 2f
-            else -> cx
-        }
-        var baseline = cy - blockHeight / 2f + sizePx
-        for (line in lines) {
-            canvas.drawText(line, x, baseline, textPaint)
-            baseline += lineHeight
-        }
+        canvas.translate(-halfWidth, -halfHeight)
+        TextPainter.paint(ComposeCanvas(canvas), layout)
         canvas.restore()
     }
 
@@ -269,36 +256,6 @@ object StoryBakery {
         }
     }
 
-    private fun typefaceFor(font: Int): Typeface = when (font) {
-        1 -> Typeface.create(Typeface.SANS_SERIF, 900, false)
-        2 -> Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)
-        3 -> Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        4 -> Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-        5 -> Typeface.create(Typeface.SERIF, Typeface.NORMAL)
-        else -> Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-    }
-
-    private fun wrapText(text: String, paint: Paint, maxWidth: Float): List<String> {
-        val result = ArrayList<String>()
-        for (paragraph in text.split('\n')) {
-            if (paragraph.isEmpty()) {
-                result.add("")
-                continue
-            }
-            var line = StringBuilder()
-            for (word in paragraph.split(' ')) {
-                val candidate = if (line.isEmpty()) word else "$line $word"
-                if (paint.measureText(candidate) <= maxWidth || line.isEmpty()) {
-                    line = StringBuilder(candidate)
-                } else {
-                    result.add(line.toString())
-                    line = StringBuilder(word)
-                }
-            }
-            if (line.isNotEmpty()) result.add(line.toString())
-        }
-        return result.ifEmpty { listOf(text) }
-    }
 }
 
 /** Normalised geometry shared by the screenshot-layout preview in the editor and its bake. */
@@ -318,23 +275,3 @@ fun layoutGeometry(option: Int): LayoutGeometry = when (option) {
     3 -> LayoutGeometry(0.5f, 0.24f, 0.5f, 0.58f, 0.62f, 0.46f, -6f)
     else -> LayoutGeometry(0.5f, 0.24f, 0.5f, 0.6f, 0.64f, 0.46f, 0f)
 }
-
-fun layerStyleFontFamily(font: Int) = when (font) {
-    1 -> StoryHeavy
-    2 -> androidx.compose.ui.text.font.FontFamily.Serif
-    3 -> androidx.compose.ui.text.font.FontFamily.Monospace
-    4 -> dev.blahaj.apollo.ui.theme.PlainFamily
-    5 -> androidx.compose.ui.text.font.FontFamily.Serif
-    else -> dev.blahaj.apollo.ui.theme.StoryClassic
-}
-
-fun layerStyleWeight(font: Int) = when (font) {
-    0 -> androidx.compose.ui.text.font.FontWeight.SemiBold
-    1 -> androidx.compose.ui.text.font.FontWeight.Black
-    2 -> androidx.compose.ui.text.font.FontWeight.SemiBold
-    3 -> androidx.compose.ui.text.font.FontWeight.Bold
-    4 -> androidx.compose.ui.text.font.FontWeight.Medium
-    else -> androidx.compose.ui.text.font.FontWeight.Normal
-}
-
-fun layerStyleItalic(font: Int) = font == 2

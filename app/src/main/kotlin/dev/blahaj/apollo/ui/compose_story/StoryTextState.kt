@@ -12,13 +12,13 @@ import dev.blahaj.apollo.client.UserProfile
 
 /** Story text while it is being typed: the words and how they look. Shared by new text stories and text on a photo. */
 @Stable
-class StoryTextState(text: String = "", font: Int = 0, align: Int = 1, ink: Int = 0, val layerId: String? = null) {
+class StoryTextState(text: String = "", font: Int = 0, align: Int = 1, ink: Int = 0, backdrop: Int = BACKDROP_NONE, val layerId: String? = null) {
     var value by mutableStateOf(TextFieldValue(text, TextRange(text.length)))
         private set
     var font by mutableIntStateOf(font)
     var align by mutableIntStateOf(align)
     var ink by mutableIntStateOf(ink)
-    var stripVisible by mutableStateOf(true)
+    var backdrop by mutableIntStateOf(backdrop)
 
     /** Width of the text with its plate, as a fraction of the story. */
     var plateWidth = 0f
@@ -63,8 +63,8 @@ class StoryTextState(text: String = "", font: Int = 0, align: Int = 1, ink: Int 
 
     companion object {
         val Saver = Saver<StoryTextState, List<Any?>>(
-            save = { listOf(it.value.text, it.font, it.align, it.ink, it.layerId) },
-            restore = { StoryTextState(it[0] as String, it[1] as Int, it[2] as Int, it[3] as Int, it[4] as String?) },
+            save = { listOf(it.value.text, it.font, it.align, it.ink, it.backdrop, it.layerId) },
+            restore = { StoryTextState(it[0] as String, it[1] as Int, it[2] as Int, it[3] as Int, it[4] as Int, it[5] as String?) },
         )
     }
 }
@@ -91,6 +91,7 @@ fun StoryDraft.withText(edited: StoryTextState, newId: () -> String): StoryDraft
         font = edited.font,
         align = edited.align,
         ink = edited.ink,
+        backdrop = edited.backdrop,
     )
     return copy(layers = if (old == null) layers + layer else layers.map { if (it.id == old.id) layer else it })
 }

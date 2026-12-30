@@ -66,6 +66,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -401,12 +402,7 @@ fun ScreenshotLayoutSheetContent(
                     BasicTextField(
                         value = layout.caption,
                         onValueChange = { onLayoutChange(layout.copy(caption = it.take(80))) },
-                        textStyle = TextStyle(
-                            color = palette.ink,
-                            fontSize = (previewWidth.value * LAYOUT_CAPTION_SIZE_FRACTION).sp,
-                            textAlign = TextAlign.Center,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                        ),
+                        textStyle = layoutCaptionStyle(palette.ink, with(LocalDensity.current) { previewWidth.toPx() }, LocalDensity.current),
                         cursorBrush = SolidColor(palette.ink),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { captionEditing = false }),
@@ -418,10 +414,7 @@ fun ScreenshotLayoutSheetContent(
             } else {
                 Text(
                     text = layout.caption.ifBlank { "Your caption" },
-                    style = MaterialTheme.typography.titleMediumEmphasized.copy(
-                        fontSize = (previewWidth.value * LAYOUT_CAPTION_SIZE_FRACTION).sp,
-                        textAlign = TextAlign.Center,
-                    ),
+                    style = layoutCaptionStyle(palette.ink, with(LocalDensity.current) { previewWidth.toPx() }, LocalDensity.current),
                     color = if (layout.caption.isBlank()) palette.ink.copy(alpha = 0.55f) else palette.ink,
                     modifier = Modifier
                         .widthIn(max = previewWidth * 0.8f)
