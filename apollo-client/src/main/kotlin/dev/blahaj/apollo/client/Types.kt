@@ -9,6 +9,11 @@ import kotlinx.serialization.json.JsonElement
 
 typealias EventVisibility = String
 typealias LinkAction = String
+
+/** "everyone", "friends" or "nobody". Nobody means only you can see it or, for messages, that no one can message you. */
+typealias PrivacyAudience = String
+
+val PRIVACY_AUDIENCES: List<PrivacyAudience> = listOf("everyone", "friends", "nobody")
 typealias NoteVote = Int
 
 @Serializable(with = ApolloTimeSerializer::class)
@@ -27,6 +32,13 @@ data class ProfilePrivacy(
     @Serializable(with = TolerantStringOrNullSerializer::class) val bio: String? = null,
     @Serializable(with = TolerantStringOrNullSerializer::class) val friendCount: String? = null,
     @Serializable(with = TolerantStringOrNullSerializer::class) val messages: String? = null,
+)
+
+/** Whether others see that you are typing and that you have read their messages. */
+@Serializable
+data class ChatActivity(
+    val typing: Boolean? = null,
+    val receipts: Boolean? = null,
 )
 
 @Serializable
@@ -286,7 +298,7 @@ data class AppState(
     val chatVideos: Boolean? = null,
     val groupDetails: Boolean? = null,
     val publicGroups: Boolean? = null,
-    val chatActivity: JsonElement? = null,
+    val chatActivity: ChatActivity? = null,
     val messageControls: Boolean? = null,
     val lastAttended: JsonElement? = null,
     val musicEnabled: Boolean? = null,
@@ -330,7 +342,7 @@ data class ApiReply(
     @Serializable(with = TolerantLongOrNullSerializer::class) val seq: Long? = null,
     val profile: UserProfile? = null,
     @Serializable(with = LenientReactions::class) val reactions: List<MessageReaction> = emptyList(),
-    val chatActivity: JsonElement? = null,
+    val chatActivity: ChatActivity? = null,
     val viewCount: Int? = null,
     @Serializable(with = LenientMentions::class) val mentions: List<UserMention> = emptyList(),
     @Serializable(with = LenientMentions::class) val bioMentions: List<UserMention> = emptyList(),

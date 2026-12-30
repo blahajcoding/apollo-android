@@ -2,6 +2,8 @@ package dev.blahaj.apollo.data
 
 import kotlinx.serialization.json.JsonElement
 import dev.blahaj.apollo.client.AppState
+import dev.blahaj.apollo.client.ChatActivity
+import dev.blahaj.apollo.client.ProfilePrivacy
 import dev.blahaj.apollo.client.CreateEventOptions
 import dev.blahaj.apollo.client.CreateStoryOptions
 import dev.blahaj.apollo.client.CreateStoryResponse
@@ -94,6 +96,16 @@ interface ApolloRepository {
         avatarJpeg: ByteArray? = null,
     ): Result<UserProfile>
     suspend fun setBio(bio: String): Result<List<UserMention>>
+
+    /** Values are "everyone", "friends" or "nobody"; fields left out stay as they are. */
+    suspend fun setPrivacy(
+        age: String? = null,
+        bio: String? = null,
+        friendCount: String? = null,
+        messages: String? = null,
+    ): Result<ProfilePrivacy>
+    suspend fun setChatActivity(typing: Boolean? = null, receipts: Boolean? = null): Result<ChatActivity>
+    suspend fun setBlastsMuted(muted: Boolean): Result<Boolean>
 
     suspend fun createRoom(members: List<String>): Result<String>
 

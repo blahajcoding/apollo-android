@@ -2,6 +2,8 @@ package dev.blahaj.apollo.ui.foundation
 
 import dev.blahaj.apollo.client.ApolloTime
 import dev.blahaj.apollo.client.AppState
+import dev.blahaj.apollo.client.ChatActivity
+import dev.blahaj.apollo.client.ProfilePrivacy
 import dev.blahaj.apollo.client.CreateEventOptions
 import dev.blahaj.apollo.client.CreateStoryOptions
 import dev.blahaj.apollo.client.CreateStoryResponse
@@ -166,6 +168,14 @@ class FakeApolloRepository(
     }
 
     override suspend fun setBio(bio: String): Result<List<UserMention>> = Result.success(emptyList())
+
+    override suspend fun setPrivacy(age: String?, bio: String?, friendCount: String?, messages: String?): Result<ProfilePrivacy> =
+        Result.success(ProfilePrivacy(age, bio, friendCount, messages))
+
+    override suspend fun setChatActivity(typing: Boolean?, receipts: Boolean?): Result<ChatActivity> =
+        Result.success(ChatActivity(typing, receipts))
+
+    override suspend fun setBlastsMuted(muted: Boolean): Result<Boolean> = Result.success(muted)
 
     override suspend fun createRoom(members: List<String>): Result<String> = Result.success("r-new")
 

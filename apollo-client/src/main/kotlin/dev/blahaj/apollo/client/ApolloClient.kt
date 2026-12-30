@@ -10,6 +10,8 @@ import java.util.Date
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.math.floor
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -159,16 +161,77 @@ class ApolloClient(
         if (res.status == 304) {
             return PollStateResult.NotModified
         }
-        val element = parseElement(res.body) as? JsonObject
+        val state = parseState(res.body)
+        cachedEtag = res.etag
+        cachedState = state
+        return PollStateResult.Updated(state)
+    }
+
+    private fun parseState(body: String?): AppState {
+        val element = parseElement(body) as? JsonObject
             ?: throw IllegalStateException("GET /state returned an empty or non-object payload.")
-        val state = try {
+        return try {
             decodeTolerant(AppState.serializer(), element)
         } catch (e: Exception) {
             throw IllegalStateException("GET /state returned an invalid payload.", e)
         }
-        cachedEtag = res.etag
-        cachedState = state
-        return PollStateResult.Updated(state)
+    }
+
+    /** Settings are sent whole, so each change starts from what the server has now. One at a time, or two quick changes undo each other. */
+    private val settingsLock = Mutex()
+
+    /** Leaves the cached state and etag alone: whoever polls must still get to see this update. */
+    private suspend fun stateNow(): AppState = parseState(transport.requestJson("GET", "/state").body)
+
+    private suspend fun <T : Any> postSetting(path: String, body: JsonObject, read: (ApiReply) -> T?): T {
+        val res = transport.requestJson("POST", path, body = body)
+        val reply = try {
+            decodeTolerant(ApiReply.serializer(), parseElement(res.body) as JsonObject)
+        } catch (e: Exception) {
+            throw IllegalStateException("POST $path returned an invalid payload.", e)
+        }
+        return read(reply) ?: throw IllegalStateException("POST $path returned an invalid payload.")
+    }
+
+    /** Changes who sees each profile detail and who can message you. Fields left out stay as they are. */
+    suspend fun setPrivacy(
+        age: PrivacyAudience? = null,
+        bio: PrivacyAudience? = null,
+        friendCount: PrivacyAudience? = null,
+        messages: PrivacyAudience? = null,
+    ): ProfilePrivacy {
+        require(listOfNotNull(age, bio, friendCount, messages).all { it in PRIVACY_AUDIENCES }) {
+            "setPrivacy takes everyone, friends or nobody."
+        }
+        return settingsLock.withLock {
+            val now = stateNow().profilePrivacy
+            fun whole(change: PrivacyAudience?, current: PrivacyAudience?): PrivacyAudience =
+                change ?: current?.takeIf { it in PRIVACY_AUDIENCES }
+                    ?: throw IllegalStateException("GET /state returned missing or invalid privacy settings.")
+            val body = buildJsonObject {
+                put("age", whole(age, now?.age))
+                put("bio", whole(bio, now?.bio))
+                put("friendCount", whole(friendCount, now?.friendCount))
+                put("messages", whole(messages, now?.messages))
+            }
+            postSetting("/me/privacy", body) { it.profilePrivacy }
+        }
+    }
+
+    /** Changes whether others see you typing and reading. A field left out stays as it is. */
+    suspend fun setChatActivity(typing: Boolean? = null, receipts: Boolean? = null): ChatActivity = settingsLock.withLock {
+        val now = stateNow().chatActivity
+        fun whole(change: Boolean?, current: Boolean?): Boolean =
+            change ?: current ?: throw IllegalStateException("GET /state returned missing or invalid chat settings.")
+        val body = buildJsonObject {
+            put("typing", whole(typing, now?.typing))
+            put("receipts", whole(receipts, now?.receipts))
+        }
+        postSetting("/me/chat", body) { it.chatActivity }
+    }
+
+    suspend fun setBlastsMuted(muted: Boolean): Boolean = settingsLock.withLock {
+        postSetting("/me/blasts", buildJsonObject { put("muted", muted) }) { it.muted }
     }
 
     private suspend fun ensureState(forceRefresh: Boolean = false, roomId: String? = null): AppState {

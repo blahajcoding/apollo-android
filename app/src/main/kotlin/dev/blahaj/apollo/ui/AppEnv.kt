@@ -19,6 +19,9 @@ val LocalAuthActions = staticCompositionLocalOf { AuthActions() }
 interface Navigator {
     fun go(route: Route)
     fun back()
+
+    /** Leaves every page on top of the tabs. */
+    fun backToTabs() = back()
     fun replaceWith(route: Route)
     fun selectTab(tab: Tab)
 }

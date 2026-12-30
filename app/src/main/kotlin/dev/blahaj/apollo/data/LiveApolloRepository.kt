@@ -6,6 +6,9 @@ import android.graphics.BitmapFactory
 import dev.blahaj.apollo.client.ApolloApiException
 import dev.blahaj.apollo.client.ApolloClient
 import dev.blahaj.apollo.client.AppState
+import dev.blahaj.apollo.client.BlastStatus
+import dev.blahaj.apollo.client.ChatActivity
+import dev.blahaj.apollo.client.ProfilePrivacy
 import dev.blahaj.apollo.client.ApolloTime
 import dev.blahaj.apollo.client.CreateEventOptions
 import dev.blahaj.apollo.client.CreateStoryOptions
@@ -493,6 +496,25 @@ class LiveApolloRepository(
     }
 
     override suspend fun setBio(bio: String): Result<List<UserMention>> = mutate { client.setBio(bio) }
+
+    override suspend fun setPrivacy(
+        age: String?,
+        bio: String?,
+        friendCount: String?,
+        messages: String?,
+    ): Result<ProfilePrivacy> = mutate {
+        client.setPrivacy(age, bio, friendCount, messages)
+            .also { saved -> _state.update { it?.copy(profilePrivacy = saved) } }
+    }
+
+    override suspend fun setChatActivity(typing: Boolean?, receipts: Boolean?): Result<ChatActivity> = mutate {
+        client.setChatActivity(typing, receipts).also { saved -> _state.update { it?.copy(chatActivity = saved) } }
+    }
+
+    override suspend fun setBlastsMuted(muted: Boolean): Result<Boolean> = mutate {
+        client.setBlastsMuted(muted)
+            .also { saved -> _state.update { it?.copy(blast = (it.blast ?: BlastStatus()).copy(muted = saved)) } }
+    }
 
     override suspend fun createRoom(members: List<String>): Result<String> = mutate { client.createRoom(members) }
 

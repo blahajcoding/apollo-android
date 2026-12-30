@@ -443,6 +443,7 @@ private fun ProfileBody(
                     relation = relation,
                     self = self,
                     parallax = parallax,
+                    covered = showBar,
                     onBack = onBack,
                     onShare = onShare,
                     onEdit = onEdit,
@@ -598,6 +599,7 @@ private fun ProfileHeader(
     relation: FriendRelation,
     self: Boolean,
     parallax: Float,
+    covered: Boolean,
     onBack: () -> Unit,
     onShare: () -> Unit,
     onEdit: () -> Unit,
@@ -642,10 +644,11 @@ private fun ProfileHeader(
             .clipToBounds(),
     ) {
         val headerHeight = if (model != null) maxWidth * 1.05f else 280.dp
-        // Black or white status bar icons, whichever reads better on the part of the photo behind them right now.
+        // Black or white status bar icons, whichever reads better on the part of the photo behind them right now. Once the title bar
+        // covers the photo they follow the theme like everywhere else.
         val headerPx = with(density) { headerHeight.toPx() }
         val statusBarPx = WindowInsets.statusBars.getTop(density).toFloat()
-        if (LocalPageOnTop.current && parallax < headerPx - statusBarPx) {
+        if (LocalPageOnTop.current && !covered && parallax < headerPx - statusBarPx) {
             SystemBarIcons(whiteStatus = whiteStatusIconsOverHeader(tone, scheme.secondaryContainer, scheme.surface, parallax, statusBarPx, headerPx))
         }
         val bottomScrimHeight = if (hasPhoto) {

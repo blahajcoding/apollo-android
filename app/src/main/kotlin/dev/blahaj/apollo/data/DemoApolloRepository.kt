@@ -6,6 +6,9 @@ import kotlinx.serialization.json.intOrNull
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import dev.blahaj.apollo.client.AppState
+import dev.blahaj.apollo.client.BlastStatus
+import dev.blahaj.apollo.client.ChatActivity
+import dev.blahaj.apollo.client.ProfilePrivacy
 import dev.blahaj.apollo.client.ApolloTime
 import dev.blahaj.apollo.client.CreateEventOptions
 import dev.blahaj.apollo.client.CreateStoryOptions
@@ -41,6 +44,7 @@ import java.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 
 class DemoApolloRepository(
     scope: CoroutineScope,
@@ -259,6 +263,30 @@ class DemoApolloRepository(
         if (bio.length > 160) throw IllegalArgumentException("Bio is too long.")
         bios[requireMe().id] = bio
         parseMentions(bio)
+    }
+
+    override suspend fun setPrivacy(
+        age: String?,
+        bio: String?,
+        friendCount: String?,
+        messages: String?,
+    ): Result<ProfilePrivacy> = resultOf {
+        val now = _state.value.profilePrivacy ?: ProfilePrivacy()
+        val saved = ProfilePrivacy(age ?: now.age, bio ?: now.bio, friendCount ?: now.friendCount, messages ?: now.messages)
+        _state.update { it.copy(profilePrivacy = saved) }
+        saved
+    }
+
+    override suspend fun setChatActivity(typing: Boolean?, receipts: Boolean?): Result<ChatActivity> = resultOf {
+        val now = _state.value.chatActivity ?: ChatActivity()
+        val saved = ChatActivity(typing ?: now.typing, receipts ?: now.receipts)
+        _state.update { it.copy(chatActivity = saved) }
+        saved
+    }
+
+    override suspend fun setBlastsMuted(muted: Boolean): Result<Boolean> = resultOf {
+        _state.update { it.copy(blast = (it.blast ?: BlastStatus()).copy(muted = muted)) }
+        muted
     }
 
     override suspend fun createRoom(members: List<String>): Result<String> = resultOf {

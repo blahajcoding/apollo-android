@@ -166,6 +166,40 @@ class PageStackTest : ScreenshotTest() {
     }
 
     @Test
+    fun pageBehindShrinksWithTheGestureAndGrowsBackOnRelease() {
+        var origins: ZoomOrigins? = null
+        stack.add(Route.Settings)
+        compose.setContent {
+            ApolloTheme {
+                PageStack(stack.toList(), { PageMotion.Slide }, { null }, onBack = { stack.removeAt(stack.lastIndex) }) { route ->
+                    origins = LocalZoomOrigins.current
+                    Box(Modifier.fillMaxSize().zoomOrigin("$route"))
+                }
+            }
+        }
+        compose.waitForIdle()
+        fun height(route: Route) = origins!!.bounds.getValue("$route").height
+        val full = height(Route.Settings)
+        fun pull() {
+            compose.runOnUiThread {
+                dispatcher.dispatchOnBackStarted(swipe(0f))
+                dispatcher.dispatchOnBackProgressed(swipe(1f))
+            }
+            compose.waitForIdle()
+            assertEquals(full * 0.9f, height(Route.Settings), 2f)
+            assertEquals("both pages are the same size", height(Route.Settings), height(Route.Main), 2f)
+        }
+        pull()
+        compose.runOnUiThread { dispatcher.dispatchOnBackCancelled() }
+        compose.waitForIdle()
+        assertEquals(full, height(Route.Settings), 1f)
+        pull()
+        compose.runOnUiThread { dispatcher.onBackPressed() }
+        compose.waitForIdle()
+        assertEquals(full, height(Route.Main), 1f)
+    }
+
+    @Test
     fun midGestureLook() {
         val repo = demoRepo()
         stack.add(Route.EventDetail("event-1"))

@@ -200,6 +200,8 @@ fun PhotoEditorScreen(draftId: String) {
     var failedAttempt by remember(draftId) { mutableStateOf<StoryPoster.Attempt?>(null) }
     var previewBitmaps by remember(draftId) { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     var showDiscard by remember { mutableStateOf(false) }
+    // The cross leaves the story behind; back returns to the camera or the text it came from.
+    var closing by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var showPollSheet by remember { mutableStateOf(false) }
     var pollBeforeEdit by remember { mutableStateOf<DraftPoll?>(null) }
@@ -407,7 +409,12 @@ fun PhotoEditorScreen(draftId: String) {
         return
     }
 
-    PageBackHandler { showDiscard = true }
+    fun askToDiscard(close: Boolean) {
+        closing = close
+        showDiscard = true
+    }
+
+    PageBackHandler { askToDiscard(close = false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         PhotoEditorContent(
@@ -425,8 +432,8 @@ fun PhotoEditorScreen(draftId: String) {
                 typingLayerId = typing?.layerId,
             ),
             callbacks = EditorCallbacks(
-                onBack = { showDiscard = true },
-                onClose = { showDiscard = true },
+                onBack = { askToDiscard(close = false) },
+                onClose = { askToDiscard(close = true) },
                 onCollaboratorsUnsupported = {
                     unsupported.show(
                         "Inviting collaborators",
@@ -722,7 +729,7 @@ fun PhotoEditorScreen(draftId: String) {
                     showDiscard = false
                     val current = draft
                     if (current != null) store.delete(current)
-                    nav.back()
+                    if (closing) nav.backToTabs() else nav.back()
                 },
                 onDismiss = { showDiscard = false },
                 destructive = true,

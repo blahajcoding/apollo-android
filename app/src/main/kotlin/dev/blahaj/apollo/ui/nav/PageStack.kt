@@ -185,6 +185,12 @@ internal class PageStackState {
 private val BackEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
 private const val SCRIM = 0.32f
 
+/** How small a back gesture makes both the page it pulls and the one behind it. */
+private const val PULLED_SCALE = 0.9f
+
+/** How far to the side the page behind waits, as a part of the width. */
+private const val BEHIND_SHIFT = 0.1f
+
 /**
  * Shows the last page of [stack]. A back gesture pulls it aside to show the page below, and can start, stop or turn around at any moment,
  * also while a page is still moving.
@@ -248,7 +254,9 @@ internal fun PageStack(
     CompositionLocalProvider(LocalZoomOrigins provides origins) {
         Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
             val top = state.top
-            state.pages.toList().forEach { page ->
+            val pages = state.pages.toList()
+            pages.forEachIndexed { index, page ->
+                val above = pages.getOrNull(index + 1)
                 key(page.id) {
                     seen.add(page.id)
                     val onTop = page === top
@@ -284,7 +292,7 @@ internal fun PageStack(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    movePage(page, motion, deviceCorner, rtl, reduced, (page.landing ?: zoomKey(page.route))?.let { origins.bounds[it] })
+                                    movePage(page, above, motion, deviceCorner, rtl, reduced, (page.landing ?: zoomKey(page.route))?.let { origins.bounds[it] })
                                 }
                                 .then(if (onTop) Modifier else Modifier.untouchable()),
                         ) {
@@ -316,6 +324,7 @@ private fun Modifier.untouchable(): Modifier = this
 
 private fun GraphicsLayerScope.movePage(
     page: Page,
+    above: Page?,
     motion: PageMotion,
     deviceCorner: Float,
     rtl: Boolean,
@@ -324,13 +333,16 @@ private fun GraphicsLayerScope.movePage(
 ) {
     val shown = page.shown.value
     val back = page.back.value
-    if (shown == 1f && back == 0f) return
+    // The page behind a pulled one shrinks along with it, then grows into place as that one leaves.
+    val behind = if (above == null || reduced) 0f else (above.back.value * above.shown.value).coerceIn(0f, 1f)
+    if (shown == 1f && back == 0f && behind == 0f) return
     val away = 1f - shown
-    val pulled = 1f - 0.1f * back
+    val pulled = lerp(1f, PULLED_SCALE, back) * lerp(1f, PULLED_SCALE, behind)
     val side = if (back > 0f) page.direction else if (rtl) -1f else 1f
-    var corner = lerp(0f, deviceCorner.coerceAtLeast(28.dp.toPx()), (back * 4f + away * 4f).coerceIn(0f, 1f))
+    var corner = lerp(0f, deviceCorner.coerceAtLeast(28.dp.toPx()), ((back + away + behind) * 4f).coerceIn(0f, 1f))
     var visibleHeight = size.height
     var x = side * back * size.width * 0.14f
+    if (above != null) x -= above.direction * behind * size.width * BEHIND_SHIFT
     var y = back * (page.dragY / size.height).coerceIn(-1f, 1f) * size.height * 0.05f
     var scale = pulled
     if (reduced) {

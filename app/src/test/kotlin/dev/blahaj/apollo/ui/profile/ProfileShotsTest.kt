@@ -4,6 +4,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.media.ExifInterface
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.core.view.WindowCompat
 import dev.blahaj.apollo.ScreenshotTest
 import dev.blahaj.apollo.client.UserProfile
 import dev.blahaj.apollo.data.ApolloRepository
@@ -53,6 +59,36 @@ class ProfileShotsTest : ScreenshotTest() {
                 ),
             )
         }
+    }
+
+    @Test
+    fun statusIconsFollowTheThemeOnceTheTitleBarCoversThePhoto() {
+        val base = w5Repo()
+        val white = Bitmap.createBitmap(600, 630, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val repo = object : ApolloRepository by base {
+            override fun avatarModel(userId: String, revision: String?): Any? = white
+        }
+        compose.setContent {
+            W5Providers(repo, fontScale = 1.5f) {
+                ProfileContent(
+                    state = ProfileUiState(
+                        userId = "user-me",
+                        me = repo.me.value,
+                        detail = detail(base, "user-me"),
+                        appState = repo.state.value,
+                        hasAvatar = true,
+                        isDemo = true,
+                        isTab = true,
+                    ),
+                )
+            }
+        }
+        val window = compose.activity.window
+        fun blackIcons() = WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars
+        compose.waitUntil(5_000) { blackIcons() }
+        compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("Edit"))).performTouchInput { swipeUp() }
+        compose.waitForIdle()
+        assertEquals("dark bar over the white photo", false, blackIcons())
     }
 
     @Test

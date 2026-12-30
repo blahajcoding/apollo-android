@@ -6,13 +6,12 @@ import org.junit.Test
 
 class SettingsLogicTest {
     @Test
-    fun privacyValuesFallBackToUnknown() {
-        assertEquals("Unknown", privacyValue(null))
-        assertEquals("Unknown", privacyValue("  "))
-        assertEquals("Friends", privacyValue("Friends"))
-        assertEquals("Unknown", blastValue(null))
-        assertEquals("Muted", blastValue(true))
-        assertEquals("Not muted", blastValue(false))
+    fun audienceNames() {
+        assertEquals("Unknown", audienceLabel(null))
+        assertEquals("Unknown", audienceLabel("  "))
+        assertEquals("Friends", audienceLabel("friends"))
+        assertEquals("Only me", audienceLabel("nobody"))
+        assertEquals("No one", audienceLabel("nobody", forMessages = true))
     }
 
     @Test

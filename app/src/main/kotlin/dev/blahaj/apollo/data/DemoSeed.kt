@@ -3,6 +3,7 @@ package dev.blahaj.apollo.data
 import dev.blahaj.apollo.client.AppState
 import dev.blahaj.apollo.client.ApolloTime
 import dev.blahaj.apollo.client.BlastStatus
+import dev.blahaj.apollo.client.ChatActivity
 import dev.blahaj.apollo.client.DiscoverPerson
 import dev.blahaj.apollo.client.Going
 import dev.blahaj.apollo.client.GroupDetails
@@ -508,7 +509,8 @@ internal fun buildDemoSeed(now: Long): DemoSeed {
         unseenNotifications = notifications.count { !it.seen },
         events = events,
         blast = BlastStatus(nextAvailable = ApolloTime(now + 6 * 3600), muted = false),
-        profilePrivacy = ProfilePrivacy(age = "Friends", bio = "Friends", friendCount = "Friends", messages = "Friends"),
+        profilePrivacy = ProfilePrivacy(age = "friends", bio = "everyone", friendCount = "friends", messages = "friends"),
+        chatActivity = ChatActivity(typing = true, receipts = true),
         role = "member",
         canCancelEvents = true,
         canRetryStories = true,

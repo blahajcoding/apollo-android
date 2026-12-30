@@ -221,6 +221,10 @@ private fun SignedInNav(
                 if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
             }
 
+            override fun backToTabs() {
+                while (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+            }
+
             override fun replaceWith(route: Route) {
                 if (backStack.isEmpty()) {
                     backStack.add(route)
@@ -230,7 +234,7 @@ private fun SignedInNav(
             }
 
             override fun selectTab(tab: Tab) {
-                while (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                backToTabs()
                 tabState.value = tab
             }
         }
