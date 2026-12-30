@@ -3,20 +3,31 @@ package dev.blahaj.apollo.ui.home
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import dev.blahaj.apollo.ScreenshotTest
+import dev.blahaj.apollo.data.AppGraph
+import dev.blahaj.apollo.data.MemorySecretStore
+import dev.blahaj.apollo.data.ReversingCipher
+import dev.blahaj.apollo.data.SessionStore
 import dev.blahaj.apollo.data.SyncStatus
 import dev.blahaj.apollo.ui.events.EventsContent
 import dev.blahaj.apollo.ui.events.EventsUiState
+import dev.blahaj.apollo.ui.nav.AppRoot
 import dev.blahaj.apollo.ui.notifications.NotificationsContent
 import dev.blahaj.apollo.ui.search.SearchContent
 import dev.blahaj.apollo.ui.search.SearchUiState
 import dev.blahaj.apollo.ui.settings.W5Providers
-import dev.blahaj.apollo.ui.settings.w5Repo
 import dev.blahaj.apollo.ui.settings.W5_NOW
+import dev.blahaj.apollo.ui.settings.w5Repo
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -115,5 +126,30 @@ class EdgeToEdgeInsetsTest : ScreenshotTest() {
             }
         }
         assertTallestListReachesBottomEdge(screenHeight())
+    }
+
+    /** The gesture bar and the keyboard each push the message box up by their own height, and never by both. */
+    @Test
+    fun messageBoxMakesRoomForTheNavigationBarOnce() {
+        val graph = AppGraph(compose.activity, SessionStore(MemorySecretStore(), ReversingCipher())).also { it.enterDemo() }
+        compose.setContent { AppRoot(graph) }
+        val chat = hasClickAction() and hasContentDescription("Weekend Crew", substring = true)
+        compose.waitUntil(10_000) { compose.onAllNodes(chat).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(chat).onFirst().performClick()
+        compose.waitForIdle()
+        fun bottom() = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot.bottom
+        fun show(keyboardPx: Int) {
+            val insets = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navPx))
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboardPx))
+                .build()
+            compose.runOnUiThread { ViewCompat.dispatchApplyWindowInsets(compose.activity.window.decorView, insets) }
+            compose.waitForIdle()
+        }
+        val start = bottom()
+        show(keyboardPx = 0)
+        assertEquals(start - navPx, bottom(), 1f)
+        show(keyboardPx = navPx * 10)
+        assertEquals(start - navPx * 10, bottom(), 1f)
     }
 }
