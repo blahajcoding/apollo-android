@@ -7,7 +7,7 @@ plugins {
     alias(libs.plugins.roborazzi)
 }
 // Raising this on main publishes a release. Each part stays below 100.
-val appVersion = "0.2.1"
+val appVersion = "0.2.2"
 
 // The release key lives outside the project. Without it, release builds come out unsigned.
 val signing = Properties().apply {
@@ -96,4 +96,9 @@ dependencies {
     testImplementation(libs.roborazzi.compose)
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.coroutines.test)
+}
+
+// Also check JVM modules before building the app, including release builds.
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn(":apollo-client:checkAndroidCompatibility")
 }

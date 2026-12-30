@@ -1114,7 +1114,9 @@ fun ChatContent(
 ) {
     val scheme = MaterialTheme.colorScheme
     val repo = LocalRepo.current
-    val stories = repo.state.collectAsStateWithLifecycle().value?.stories.orEmpty()
+    val repoState = repo.state.collectAsStateWithLifecycle().value
+    val stories = repoState?.stories.orEmpty()
+    val notes = repoState?.notes.orEmpty()
     val isGroup = room.group != null || room.members.count { it.id != me.id } > 1
     val otherRef = room.members.firstOrNull { it.id != me.id }
     val otherProfile = otherRef?.let { ref ->
@@ -1236,6 +1238,7 @@ fun ChatContent(
                                     ChatMessageRow(
                                         spec = bubbleSpecFor(message, reactions, photoUrl = repo.messagePhotoUrl(message.seq)).copy(
                                             card = card,
+                                            noteReply = message.noteReply?.let { noteReplyUi(it, notes, mine = item.mine) },
                                             replySenderName = message.reply?.let {
                                                 resolveFullName(it.sender, me, friends, room)
                                             },
@@ -1277,6 +1280,7 @@ fun ChatContent(
                                     ChatPendingRow(
                                         pending = pendingItem,
                                         spec = pendingBubbleSpecFor(pendingItem).copy(
+                                            noteReply = pendingItem.textNoteReply?.let { noteReplyUi(it, notes, mine = true) },
                                             replySenderName = pendingItem.reply?.let {
                                                 resolveFullName(it.sender, me, friends, room)
                                             },
@@ -1733,6 +1737,7 @@ private data class BubbleSpec(
     val reactions: List<MessageReaction> = emptyList(),
     val photoSource: ChatPhotoSource? = null,
     val card: StoryCardUi? = null,
+    val noteReply: NoteReplyUi? = null,
     val edited: Boolean = false,
     val voice: VoiceSource? = null,
     /** The message whose video can be played; a video on its way has none yet. */
@@ -2120,6 +2125,7 @@ private fun bubbleDescription(
         )
         if (kind != null) mediaTileLabel(kind, spec.voiceDuration, spec.videoDuration, spec.expired, spec.snap) else null
     }
+    spec.noteReply?.let { parts.addAll(listOf(it.title, it.subtitle)) }
     if (body != null) parts.add(body)
     if (spec.edited) parts.add("edited")
     spec.reactions.forEach { reaction ->
@@ -2168,6 +2174,12 @@ private fun BubbleContent(
                 )
             }
             Spacer(Modifier.height(4.dp))
+        }
+        if (spec.card == null) {
+            spec.noteReply?.let { note ->
+                NoteReplyContent(note, contentColor)
+                Spacer(Modifier.height(10.dp))
+            }
         }
         spec.reply?.let { quote ->
             ReplyQuoteBox(

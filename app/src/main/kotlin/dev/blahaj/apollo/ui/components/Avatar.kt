@@ -13,14 +13,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import java.text.BreakIterator
 import java.util.Locale
 import dev.blahaj.apollo.client.Room
@@ -49,32 +47,26 @@ fun Avatar(
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(CircleShape)
-                .background(scheme.secondaryContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            val letter = firstLetter(name)
-            Text(
-                text = letter,
-                color = scheme.onSecondaryContainer,
-                style = MaterialTheme.typography.titleLargeEmphasized.copy(
-                    fontSize = (size.value * 0.4f).sp,
-                    lineHeight = (size.value * 0.46f).sp,
-                ),
-                textAlign = TextAlign.Center,
-            )
-            if (model != null) {
-                AsyncImage(
-                    model = model,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
+        FadingImage(
+            model = model,
+            modifier = Modifier.fillMaxSize().clip(CircleShape),
+            fallback = {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(scheme.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = firstLetter(name),
+                        color = scheme.onSecondaryContainer,
+                        style = MaterialTheme.typography.titleLargeEmphasized.copy(
+                            fontSize = (size.value * 0.4f).sp,
+                            lineHeight = (size.value * 0.46f).sp,
+                        ),
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            },
+        )
         if (online) {
             val border = scheme.surface
             Box(
@@ -146,10 +138,9 @@ fun GroupAvatar(
             }
         }
         if (photo != null) {
-            AsyncImage(
+            FadingImage(
                 model = photo,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
+                background = Color.Transparent,
                 modifier = Modifier.fillMaxSize().clip(CircleShape),
             )
         }

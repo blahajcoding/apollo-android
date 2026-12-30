@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -32,7 +33,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import coil3.compose.AsyncImage
 import dev.blahaj.apollo.R
 import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.theme.LocalExtendedColors
@@ -238,25 +237,21 @@ private fun StoryTileImage(
     shape: Shape,
 ) {
     val model = LocalRepo.current.avatarModel(userId, revision)
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.secondaryContainer),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = firstLetter(name),
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-            style = MaterialTheme.typography.titleLargeEmphasized,
-        )
-        if (model != null) {
-            AsyncImage(
-                model = model,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(size),
-            )
-        }
-    }
+    val scheme = MaterialTheme.colorScheme
+    FadingImage(
+        model = model,
+        modifier = Modifier.size(size).clip(shape),
+        fallback = {
+            Box(
+                modifier = Modifier.fillMaxSize().background(scheme.secondaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = firstLetter(name),
+                    color = scheme.onSecondaryContainer,
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                )
+            }
+        },
+    )
 }

@@ -121,7 +121,7 @@ object GoogleAuth {
     }
 
     private fun encodeQuery(value: String): String =
-        URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20")
+        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
     private fun parseQuery(query: String): Map<String, String> {
         val result = LinkedHashMap<String, String>()
@@ -139,5 +139,5 @@ object GoogleAuth {
     }
 
     private fun decodeQueryComponent(value: String): String =
-        runCatching { URLDecoder.decode(value, Charsets.UTF_8) }.getOrDefault(value)
+        runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
 }

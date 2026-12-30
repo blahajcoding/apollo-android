@@ -222,6 +222,7 @@ class AppGraph(
     private fun clearLocalData() {
         appContext.getSharedPreferences("story_prefs", Context.MODE_PRIVATE).edit().clear().apply()
         imageLoader.memoryCache?.clear()
+        dev.blahaj.apollo.ui.components.clearDisplayedImages()
         scope.launch(Dispatchers.IO) {
             imageLoader.diskCache?.clear()
         }

@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +68,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
@@ -82,6 +85,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.asPainter
 import dev.blahaj.apollo.R
 import dev.blahaj.apollo.client.Story
 import dev.blahaj.apollo.client.UserProfile
@@ -90,6 +94,8 @@ import dev.blahaj.apollo.ui.compose_story.POLL_WIDTH_FRACTION
 import dev.blahaj.apollo.ui.compose_story.PollCard
 import dev.blahaj.apollo.ui.compose_story.centerAt
 import dev.blahaj.apollo.ui.components.Avatar
+import dev.blahaj.apollo.ui.components.FadingImage
+import dev.blahaj.apollo.ui.components.cachedImage
 import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.NameWithBadge
 import dev.blahaj.apollo.ui.theme.EmberStops
@@ -689,12 +695,14 @@ private fun MediaLayer(
                 if (story.image == null && !story.video) {
                     EmberBackdrop(story, Modifier.fillMaxSize())
                 } else {
-                    Box(Modifier.fillMaxSize().background(Color.Black))
+                    Box(Modifier.fillMaxSize().background(StoryLoadingSurface))
                 }
             }
             StoryMediaUi.Loading -> {
                 PosterBackdrop(state.poster, Modifier.fillMaxSize().blur(24.dp), story = story)
                 ContainedLoadingIndicator(
+                    containerColor = StoryLoadingControl,
+                    indicatorColor = Color.White,
                     modifier = Modifier
                         .size(48.dp)
                         .semantics { contentDescription = "Loading story" },
@@ -731,6 +739,8 @@ private fun MediaLayer(
                 if (!media.ready) {
                     PosterBackdrop(state.poster, Modifier.fillMaxSize().blur(24.dp), story = story)
                     ContainedLoadingIndicator(
+                        containerColor = StoryLoadingControl,
+                        indicatorColor = Color.White,
                         modifier = Modifier
                             .size(48.dp)
                             .semantics { contentDescription = "Loading story" },
@@ -755,23 +765,43 @@ private fun MediaLayer(
                     else -> {
                         // Coil starts loading only once the image is laid out, so it is there from the start and shrinks to the
                         // photo's shape afterwards.
-                        var aspect by remember(model) { mutableStateOf<Float?>(null) }
+                        val context = LocalContext.current
+                        val cached = remember(model) { cachedImage(context, model) }
+                        var aspect by remember(model) {
+                            mutableStateOf<Float?>(
+                                cached?.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toFloat() / it.height },
+                            )
+                        }
                         val fitted = aspect?.let { fittedImageSize(it, frameWidth, frameHeight) }
                         val photoAlpha = rememberMediaFade(ready = media.ready, key = model)
-                        AsyncImage(
-                            model = model,
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            onSuccess = {
-                                val image = it.result.image
-                                if (image.width > 0 && image.height > 0) aspect = image.width.toFloat() / image.height
-                                callbacks.onMediaReady()
-                            },
-                            onError = { callbacks.onMediaError() },
+                        Box(
                             modifier = (if (fitted == null) Modifier.fillMaxSize() else Modifier.size(fitted.width, fitted.height))
                                 .clip(cornerRadius)
                                 .graphicsLayer { alpha = photoAlpha },
-                        )
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (cached != null) {
+                                val painter = remember(cached) { cached.asPainter(context) }
+                                Image(
+                                    painter = painter,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            AsyncImage(
+                                model = model,
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                onSuccess = {
+                                    val image = it.result.image
+                                    if (image.width > 0 && image.height > 0) aspect = image.width.toFloat() / image.height
+                                    callbacks.onMediaReady()
+                                },
+                                onError = { callbacks.onMediaError() },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
                 }
             }
@@ -798,37 +828,52 @@ private fun MediaLayer(
 }
 
 
-/** Fades a story photo in with the M3 effects spring once it has loaded, instead of popping in. */
+// Story viewing is always dark, also when the app itself is in light mode.
+private val StoryLoadingSurface = Color(0xFF2C2A28)
+private val StoryLoadingControl = Color(0xFF393634)
+
+/** Fades a story photo in with the M3 effects spring once it has loaded, even if it was ready when first composed. */
 @Composable
 private fun rememberMediaFade(ready: Boolean, key: Any?): Float {
-    if (reducedMotion()) return if (ready) 1f else 0f
-    val alpha by animateFloatAsState(
-        targetValue = if (ready) 1f else 0f,
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "storyMediaFade",
-    )
-    return alpha
+    val reduced = reducedMotion()
+    val spec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val alpha = remember(key) { Animatable(if (ready && reduced) 1f else 0f) }
+    LaunchedEffect(alpha, ready, reduced) {
+        if (!ready) {
+            alpha.snapTo(0f)
+        } else if (reduced) {
+            alpha.snapTo(1f)
+        } else {
+            alpha.animateTo(1f, spec)
+        }
+    }
+    return alpha.value.coerceIn(0f, 1f)
 }
 
 @Composable
 private fun PosterBackdrop(poster: Any?, modifier: Modifier = Modifier, story: Story? = null) {
     when (poster) {
-        is Bitmap -> Image(
-            bitmap = poster.asImageBitmap(),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = modifier,
-        )
-        // A photo or video that hasn't arrived sits on neutral black; only text stories use the ember backdrop.
+        is Bitmap -> {
+            val alpha = rememberMediaFade(ready = true, key = poster)
+            Box(modifier = modifier.background(StoryLoadingSurface)) {
+                Image(
+                    bitmap = poster.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha },
+                )
+            }
+        }
+        // A photo or video that hasn't arrived sits on a neutral dark surface; only text stories use the ember backdrop.
         null -> if (story == null || story.image != null || story.video) {
-            Box(modifier = modifier.background(Color.Black))
+            Box(modifier = modifier.background(StoryLoadingSurface))
         } else {
             Box(modifier = modifier.background(Brush.linearGradient(EmberStops.map { it.second })))
         }
-        else -> AsyncImage(
+        else -> FadingImage(
             model = poster,
-            contentDescription = null,
             contentScale = ContentScale.Crop,
+            background = StoryLoadingSurface,
             modifier = modifier,
         )
     }

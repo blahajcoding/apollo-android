@@ -31,6 +31,7 @@ import dev.blahaj.apollo.client.MAX_COLLABORATORS
 import dev.blahaj.apollo.client.MeetupEvent
 import dev.blahaj.apollo.client.Message
 import dev.blahaj.apollo.client.MessageQuote
+import dev.blahaj.apollo.client.MessageNoteReply
 import dev.blahaj.apollo.client.MessageReaction
 import dev.blahaj.apollo.client.Note
 import dev.blahaj.apollo.client.NotificationsHistoryResponse
@@ -111,9 +112,12 @@ class DemoApolloRepository(
         }
     }
 
+    private val storyImageCache = InlineImageCache()
+
     override fun storyModel(story: Story): Any? {
         val image = story.image ?: return null
-        return decodeBase64(image)
+        storyImageCache.get(image)?.let { return it }
+        return decodeBase64(image)?.also { storyImageCache.put(image, it) }
     }
 
     override fun eventModel(event: MeetupEvent): Any? {
@@ -167,6 +171,23 @@ class DemoApolloRepository(
         )
         addMessage(roomId, message)
         seq
+    }
+
+    override suspend fun replyToNote(roomId: String, noteId: String, text: String, clientId: String): Result<Long?> = resultOf {
+        require(noteId.isNotBlank() && text.isNotBlank()) { "Choose a note and enter a reply." }
+        val room = requireRoom(roomId)
+        if (!room.canSend) throw IllegalStateException("You can't message this person right now.")
+        val message = Message(
+            clientID = clientId,
+            seq = nextSeq++,
+            sender = requireMe().id,
+            text = text,
+            sent = true,
+            created = ApolloTime(clock()),
+            noteReply = MessageNoteReply(noteId),
+        )
+        addMessage(roomId, message)
+        message.seq
     }
 
     private fun addMessage(roomId: String, message: Message) = updateState { st ->

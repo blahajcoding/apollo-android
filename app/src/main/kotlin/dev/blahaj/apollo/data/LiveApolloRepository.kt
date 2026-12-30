@@ -27,6 +27,7 @@ import dev.blahaj.apollo.client.GroupPreview
 import dev.blahaj.apollo.client.MeetupEvent
 import dev.blahaj.apollo.client.Message
 import dev.blahaj.apollo.client.MessageQuote
+import dev.blahaj.apollo.client.MessageNoteReply
 import dev.blahaj.apollo.client.MessageReaction
 import dev.blahaj.apollo.client.Note
 import dev.blahaj.apollo.client.NotificationsHistoryResponse
@@ -201,6 +202,7 @@ class LiveApolloRepository(
     }
 
     override fun close() {
+        inlineStoryImages.evictAll()
         job.cancel()
         outbox?.close()
         client.token = null
@@ -357,7 +359,12 @@ class LiveApolloRepository(
         val image = story.image?.trim()
         if (!image.isNullOrEmpty()) {
             if (image.startsWith("https://")) return image
-            decodeBase64(image)?.let { return it }
+            val cached = inlineStoryImages.get(image)
+            if (cached != null) return cached
+            decodeBase64(image)?.let {
+                inlineStoryImages.put(image, it)
+                return it
+            }
             return client.storyImageUrl(story.mediaId ?: story.id)
         }
         if (story.video) {
@@ -383,6 +390,9 @@ class LiveApolloRepository(
         if (image.startsWith("https://")) return image
         return decodeBase64(image) ?: client.eventImageUrl(event.id, event.coverRevision)
     }
+
+    // Stories can carry their picture inline. Decoding once keeps the same image when a tile scrolls back into view.
+    private val inlineStoryImages = InlineImageCache()
 
     private fun decodeBase64(value: String): Bitmap? {
         val data = value.substringAfter("base64,", value)
@@ -434,6 +444,22 @@ class LiveApolloRepository(
             gifId = gifId,
             reply = reply,
             mentions = mentions,
+            createdAt = clock(),
+            state = PendingStatus.Sending,
+        )
+        addPending(pending)
+        return deliverPending(pending)
+    }
+
+    override suspend fun replyToNote(roomId: String, noteId: String, text: String, clientId: String): Result<Long?> {
+        if (noteId.isBlank() || noteId == "." || noteId == ".." || text.isBlank()) {
+            return Result.failure(IllegalArgumentException("Choose a note and enter a reply."))
+        }
+        val pending = PendingMessage(
+            clientId = clientId,
+            roomId = roomId,
+            text = text,
+            noteReply = MessageNoteReply(noteId),
             createdAt = clock(),
             state = PendingStatus.Sending,
         )
@@ -513,7 +539,9 @@ class LiveApolloRepository(
     }
 
     private suspend fun upload(pending: PendingMessage): Result<Long?> = apiCall {
-        if (pending.voice != null) client.sendVoiceMessage(pending.roomId, pending.voice, pending.clientId)
+        val noteId = pending.textNoteReply?.id
+        if (noteId != null) client.replyToNote(pending.roomId, noteId, pending.text.orEmpty(), pending.clientId)
+        else if (pending.voice != null) client.sendVoiceMessage(pending.roomId, pending.voice, pending.clientId)
         else if (pending.video != null) {
             val ready = pending.video.prepared()
             client.sendVideoMessage(pending.roomId, ready.mp4, ready.preview, pending.text, pending.clientId)
@@ -596,6 +624,7 @@ class LiveApolloRepository(
             voiceDuration = pending.voiceSeconds,
             videoDuration = pending.video?.seconds,
             reply = pending.reply,
+            noteReply = pending.textNoteReply,
         )
         _state.update { current ->
             current?.copy(rooms = current.rooms.map { room ->

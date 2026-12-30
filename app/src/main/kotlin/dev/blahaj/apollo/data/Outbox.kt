@@ -2,6 +2,8 @@ package dev.blahaj.apollo.data
 
 import dev.blahaj.apollo.client.ApolloJson
 import dev.blahaj.apollo.client.MessageQuote
+import dev.blahaj.apollo.client.MessageNoteReply
+import dev.blahaj.apollo.client.LenientMessageNoteReply
 import dev.blahaj.apollo.client.UserMention
 import java.io.File
 import java.io.IOException
@@ -26,6 +28,7 @@ class Outbox(private val directory: File, private val prepareVideo: suspend (Vid
         val video: VideoSource? = null,
         val batch: String? = null,
         val failed: String? = null,
+        @Serializable(with = LenientMessageNoteReply::class) val noteReply: MessageNoteReply? = null,
     )
 
     private val saved = HashMap<String, Entry>()
@@ -91,6 +94,7 @@ class Outbox(private val directory: File, private val prepareVideo: suspend (Vid
         video = video?.source,
         batch = batch,
         failed = failed,
+        noteReply = textNoteReply,
     )
 
     private fun Entry.toPending(): PendingMessage {
@@ -109,6 +113,7 @@ class Outbox(private val directory: File, private val prepareVideo: suspend (Vid
             video = video?.let { source -> VideoToSend(videoSeconds ?: 0.0, part(POSTER), source) { prepareVideo(source) } },
             batch = batch,
             createdAt = createdAt,
+            noteReply = noteReply,
             state = failed?.let { PendingStatus.Failed(it) } ?: PendingStatus.Sending,
         )
     }
