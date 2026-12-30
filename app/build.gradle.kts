@@ -6,6 +6,9 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.roborazzi)
 }
+// Raising this on main publishes a release. Each part stays below 100.
+val appVersion = "0.1.1"
+
 // The release key lives outside the project. Without it, release builds come out unsigned.
 val signing = Properties().apply {
     val text = providers.fileContents(
@@ -20,8 +23,8 @@ android {
         applicationId = "dev.blahaj.apollo"
         minSdk = 31
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = appVersion.split(".").fold(0) { code, part -> code * 100 + part.toInt() }
+        versionName = appVersion
     }
     if (!signing.isEmpty) {
         signingConfigs.create("release") {

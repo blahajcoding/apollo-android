@@ -1,0 +1,105 @@
+name: Build
+
+# Every push and pull request is tested. A push to main also builds a signed APK, and when `appVersion` in app/build.gradle.kts
+# has no release yet, publishes it as one.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - run: ./gradlew --console=plain --continue :apollo-client:test :app:testDebugUnitTest :app:lintDebug
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: reports
+          path: '*/build/reports/'
+
+  apk:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # to publish the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - name: Put the signing key in place
+        env:
+          KEYSTORE: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          umask 077
+          dir="$HOME/.android/apollo-android"
+          mkdir -p "$dir"
+          printf '%s' "$KEYSTORE" | base64 -d > "$dir/release.jks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=apollo\nkeyPassword=%s\n' "$dir/release.jks" "$PASSWORD" "$PASSWORD" > "$dir/signing.properties"
+
+      - name: Build
+        run: ./gradlew --console=plain --no-configuration-cache :app:assembleRelease
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -rf "$HOME/.android/apollo-android"
+
+      - name: Check and name the APK
+        id: apk
+        env:
+          # Android accepts an update only from the same key.
+          CERTIFICATE: 0ca5c248b67f732d7f2e5772f962b9646c4a37e3ff813c854bcf256be427ac9e
+        run: |
+          version=$(sed -n 's/^val appVersion = "\([0-9.]*\)"$/\1/p' app/build.gradle.kts)
+          test -n "$version"
+          apk="Apollo-Android-$version.apk"
+          mv app/build/outputs/apk/release/app-release.apk "$apk"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs "$apk" | tee /dev/stderr | grep -q "SHA-256 digest: $CERTIFICATE"
+          sha256sum "$apk" > "$apk.sha256"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.apk.outputs.apk }}
+          path: ${{ steps.apk.outputs.apk }}*
+
+      - name: Publish a new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.apk.outputs.version }}
+          APK: ${{ steps.apk.outputs.apk }}
+        run: |
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "v$VERSION is already out. Raise appVersion to publish a new one." >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh release create "v$VERSION" "$APK" "$APK.sha256" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
+          fi
