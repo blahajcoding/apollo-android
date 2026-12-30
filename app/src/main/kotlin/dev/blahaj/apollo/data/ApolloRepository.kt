@@ -300,6 +300,10 @@ interface ApolloRepository {
 
     suspend fun setNotificationRead(id: Long, read: Boolean): Result<Unit> =
         Result.failure(UnsupportedOperationException("setNotificationRead"))
+
+    /** Goes on past the ones that fail and returns the first failure. */
+    suspend fun markNotificationsRead(ids: List<Long>): Result<Unit> =
+        ids.map { setNotificationRead(it, true) }.firstOrNull { it.isFailure } ?: Result.success(Unit)
     suspend fun markNotificationOpened(id: Long): Result<Unit> =
         Result.failure(UnsupportedOperationException("markNotificationOpened"))
     suspend fun clearNotifications(through: Long): Result<Unit> =

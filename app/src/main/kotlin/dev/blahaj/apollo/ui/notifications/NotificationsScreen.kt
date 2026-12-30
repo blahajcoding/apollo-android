@@ -131,6 +131,8 @@ fun NotificationsScreen() {
                     loadingMore = false
                     refreshing = false
                     error = null
+                    // Seen by being listed. They stay under "New" until the next visit, and one that fails is tried again then.
+                    repo.markNotificationsRead(unreadNotificationIds(response.items))
                 },
                 onFailure = { failure ->
                     loading = false
