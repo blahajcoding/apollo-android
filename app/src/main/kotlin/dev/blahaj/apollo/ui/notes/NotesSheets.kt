@@ -120,15 +120,14 @@ fun NoteViewSheet(
         if (body.isEmpty() || submittingReply) return
         submittingReply = true
         scope.launch {
-            val message = "Replying to your note: \"${note.text}\"\n$body"
             val attempt = attemptNoteReply(
                 ownerId = note.owner,
-                message = message,
+                message = body,
                 clientId = replyClientId,
                 roomId = replyRoomId,
                 createRoom = { owner -> repo.createRoom(listOf(owner)) },
                 sendMessage = { roomId, text, clientId ->
-                    repo.sendMessage(roomId, text = text, clientId = clientId)
+                    repo.replyToNote(roomId, noteId = note.id, text = text, clientId = clientId)
                 },
             )
             submittingReply = false

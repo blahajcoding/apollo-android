@@ -273,6 +273,7 @@ class ApolloClient(
         replyTo: Long? = null,
         mentions: List<UserMention>? = null,
         clientId: String = UUID.randomUUID().toString(),
+        noteReply: String? = null,
     ): Long? {
         val hasPhoto = photoJpeg != null && photoJpeg.isNotEmpty()
         val hasSnap = snapJpeg != null && snapJpeg.isNotEmpty()
@@ -287,16 +288,23 @@ class ApolloClient(
         if (replyTo != null && replyTo <= 0L) {
             throw IllegalArgumentException("replyTo must be a positive integer message seq.")
         }
+        // Combining a note reply with media hasn't been verified.
+        val note = noteReply?.takeIf { photoJpeg == null && snapJpeg == null && gifId == null }
+        if (note != null) {
+            require(note.isNotBlank() && note != "." && note != "..") { "Choose a note and enter a reply." }
+            require(!text.isNullOrBlank()) { "Enter a reply." }
+        }
         val normalizedId = encodeUriComponent(roomId.lowercase())
         val body = buildJsonObject {
             put("clientID", clientId)
-            put("autoRead", true)
+            put("autoRead", note == null)
             put("requestReceipts", true)
             text?.let { put("text", it) }
             if (hasPhoto) put("photo", Base64.getEncoder().encodeToString(photoJpeg))
             if (hasSnap) put("snap", Base64.getEncoder().encodeToString(snapJpeg))
             gifId?.let { put("gifID", it) }
             replyTo?.let { put("replyTo", it) }
+            note?.let { put("noteReply", it.lowercase()) }
             mentions?.let {
                 put("mentions", ApolloJson.encodeToJsonElement(ListSerializer(UserMention.serializer()), it))
             }
@@ -837,6 +845,12 @@ class ApolloClient(
             put("requestReceipts", true)
             put("autoRead", false)
         })?.seq
+    }
+
+    /** Sends a text reply to a note in the chat with its owner. */
+    suspend fun replyToNote(roomId: String, noteId: String, text: String, clientId: String = UUID.randomUUID().toString()): Long? {
+        roomPath(roomId)
+        return sendMessage(roomId = roomId, text = text, clientId = clientId, noteReply = noteId)
     }
 
     /** [revision] is the message's [Message.editCount]. Returns the new one. Reuse [clientId] to try the same edit again. */

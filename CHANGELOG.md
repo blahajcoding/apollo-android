@@ -4,6 +4,7 @@ The section of a version becomes its release notes, which the app shows before u
 
 ## 0.2.2
 
+- Replies to notes now show the original note in the chat, or say when it's no longer available
 - Story tiles, thumbnails and profile pictures now use a calm neutral background while they load, and fade in when they're ready
 - Pictures that are already loaded no longer flash again when you scroll back to them
 - Story photos now fade in even when they're ready as soon as the story opens

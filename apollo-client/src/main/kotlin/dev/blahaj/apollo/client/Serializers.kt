@@ -384,3 +384,39 @@ object LenientStrings : KSerializer<List<String>> by LenientListSerializer(Strin
 object LenientInts : KSerializer<List<Int>> by LenientListSerializer(Int.serializer())
 object NullableLenientInts : KSerializer<List<Int>?> by NullableLenientListSerializer(Int.serializer())
 object LenientDiscoverPeople : KSerializer<List<DiscoverPerson>> by LenientListSerializer(DiscoverPersonSerializer)
+
+/** A malformed note reference never removes the message. A reference without an id still shows that the message was a reply. */
+object LenientMessageNoteReply : KSerializer<MessageNoteReply?> {
+    override val descriptor: SerialDescriptor =
+        buildClassSerialDescriptor("dev.blahaj.apollo.client.MessageNoteReplyMarker").nullable
+
+    override fun serialize(encoder: Encoder, value: MessageNoteReply?) {
+        if (value == null) {
+            encoder.encodeNull()
+            return
+        }
+        val je = encoder as JsonEncoder
+        je.encodeJsonElement(buildJsonObject { value.id?.let { put("id", it) } })
+    }
+
+    override fun deserialize(decoder: Decoder): MessageNoteReply? {
+        val jd = decoder as? JsonDecoder ?: return null
+        val element = jd.decodeJsonElement()
+        return when (element) {
+            is JsonNull -> null
+            is JsonObject -> MessageNoteReply(idOf(element["id"]))
+            is JsonPrimitive -> when {
+                element.isString -> element.content.takeIf { it.isNotBlank() }?.let { MessageNoteReply(it) }
+                element.content == "true" -> MessageNoteReply()
+                else -> idOf(element)?.let { MessageNoteReply(it) }
+            }
+            is JsonArray -> null
+        }
+    }
+
+    private fun idOf(element: JsonElement?): String? {
+        if (element !is JsonPrimitive || element is JsonNull) return null
+        if (!element.isString && (element.content == "true" || element.content == "false")) return null
+        return element.content.takeIf { it.isNotBlank() }
+    }
+}

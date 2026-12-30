@@ -18,6 +18,7 @@ import dev.blahaj.apollo.client.GroupAccess
 import dev.blahaj.apollo.client.GroupPreview
 import dev.blahaj.apollo.client.MeetupEvent
 import dev.blahaj.apollo.client.MessageQuote
+import dev.blahaj.apollo.client.MessageNoteReply
 import dev.blahaj.apollo.client.MessageReaction
 import dev.blahaj.apollo.client.Note
 import dev.blahaj.apollo.client.NotificationsHistoryResponse
@@ -100,7 +101,15 @@ data class PendingMessage(
     val batch: String? = null,
     val createdAt: Long = 0L,
     val state: PendingStatus = PendingStatus.Sending,
-)
+    val noteReply: MessageNoteReply? = null,
+) {
+    /** Only text messages carry a note reference; combining one with media hasn't been verified. */
+    val textNoteReply: MessageNoteReply?
+        get() = noteReply?.takeIf {
+            !it.id.isNullOrBlank() && !text.isNullOrBlank() && photoJpeg == null && snap != true &&
+                gifId == null && voice == null && voiceSeconds == null && video == null
+        }
+}
 
 private val NO_SENDING = Sending()
 
@@ -153,6 +162,14 @@ interface ApolloRepository {
         mentions: List<UserMention>? = null,
         clientId: String = UUID.randomUUID().toString(),
     ): Result<Long?>
+    /** Sends a private text reply to a note, with the same pending message and retry as [sendMessage]. */
+    suspend fun replyToNote(
+        roomId: String,
+        noteId: String,
+        text: String,
+        clientId: String = UUID.randomUUID().toString(),
+    ): Result<Long?> = Result.failure(UnsupportedOperationException("Note replies aren't available here."))
+
     /** Sends a recording ([audio] is an M4A file) like [sendMessage], with the same pending message and retry. */
     suspend fun sendVoice(roomId: String, audio: ByteArray, seconds: Double, clientId: String = UUID.randomUUID().toString()): Result<Long?>
 

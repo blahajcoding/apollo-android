@@ -92,6 +92,7 @@ data class Message(
     val expired: Boolean? = null,
     @Serializable(with = LenientReactions::class) val reactions: List<MessageReaction> = emptyList(),
     val storyCard: StoryCard? = null,
+    @Serializable(with = LenientMessageNoteReply::class) val noteReply: MessageNoteReply? = null,
     val receipts: JsonElement? = null,
     val needsDelivery: Boolean? = null,
     val needsRead: Boolean? = null,
@@ -99,6 +100,12 @@ data class Message(
     /** How often it was edited, which is also what an edit has to name as the version it replaces. Absent when never edited. */
     @Serializable(with = TolerantLongOrNullSerializer::class) val editCount: Long? = null,
     val reply: MessageQuote? = null,
+)
+
+/** The note a chat message replies to. Its text is in the current [AppState.notes]. */
+@Serializable
+data class MessageNoteReply(
+    val id: String? = null,
 )
 
 /** A story sent into a chat. Once the story is gone the server keeps only [kind]. */

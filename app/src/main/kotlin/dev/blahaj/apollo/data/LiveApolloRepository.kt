@@ -27,6 +27,7 @@ import dev.blahaj.apollo.client.GroupPreview
 import dev.blahaj.apollo.client.MeetupEvent
 import dev.blahaj.apollo.client.Message
 import dev.blahaj.apollo.client.MessageQuote
+import dev.blahaj.apollo.client.MessageNoteReply
 import dev.blahaj.apollo.client.MessageReaction
 import dev.blahaj.apollo.client.Note
 import dev.blahaj.apollo.client.NotificationsHistoryResponse
@@ -450,6 +451,22 @@ class LiveApolloRepository(
         return deliverPending(pending)
     }
 
+    override suspend fun replyToNote(roomId: String, noteId: String, text: String, clientId: String): Result<Long?> {
+        if (noteId.isBlank() || noteId == "." || noteId == ".." || text.isBlank()) {
+            return Result.failure(IllegalArgumentException("Choose a note and enter a reply."))
+        }
+        val pending = PendingMessage(
+            clientId = clientId,
+            roomId = roomId,
+            text = text,
+            noteReply = MessageNoteReply(noteId),
+            createdAt = clock(),
+            state = PendingStatus.Sending,
+        )
+        addPending(pending)
+        return deliverPending(pending)
+    }
+
     override suspend fun sendVoice(roomId: String, audio: ByteArray, seconds: Double, clientId: String): Result<Long?> {
         val pending = PendingMessage(clientId = clientId, roomId = roomId, voice = audio, voiceSeconds = seconds, createdAt = clock())
         addPending(pending)
@@ -522,7 +539,9 @@ class LiveApolloRepository(
     }
 
     private suspend fun upload(pending: PendingMessage): Result<Long?> = apiCall {
-        if (pending.voice != null) client.sendVoiceMessage(pending.roomId, pending.voice, pending.clientId)
+        val noteId = pending.textNoteReply?.id
+        if (noteId != null) client.replyToNote(pending.roomId, noteId, pending.text.orEmpty(), pending.clientId)
+        else if (pending.voice != null) client.sendVoiceMessage(pending.roomId, pending.voice, pending.clientId)
         else if (pending.video != null) {
             val ready = pending.video.prepared()
             client.sendVideoMessage(pending.roomId, ready.mp4, ready.preview, pending.text, pending.clientId)
@@ -605,6 +624,7 @@ class LiveApolloRepository(
             voiceDuration = pending.voiceSeconds,
             videoDuration = pending.video?.seconds,
             reply = pending.reply,
+            noteReply = pending.textNoteReply,
         )
         _state.update { current ->
             current?.copy(rooms = current.rooms.map { room ->
