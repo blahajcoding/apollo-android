@@ -76,6 +76,14 @@ class AppGraph(
         onNotSent = { SendingService.tellNotSent(appContext, it) },
     )
 
+    /** Knows no session: updates come from GitHub. */
+    val updater = Updater(
+        context = appContext,
+        http = OkHttpClient.Builder().apply { transport?.let(::addInterceptor) }.build(),
+        scope = scope,
+        sending = sending,
+    )
+
     val auth: AuthManager = AuthManager(
         session = session,
         http = apiHttp,

@@ -37,10 +37,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -54,11 +52,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.compose.PlayerSurface
-import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
-import androidx.media3.ui.compose.modifiers.resizeWithContentScale
 import dev.blahaj.apollo.R
 import dev.blahaj.apollo.ui.LocalNavigator
 import dev.blahaj.apollo.ui.LocalRepo
@@ -90,7 +84,6 @@ fun ChatVideoScreen(seq: Long) {
         return
     }
     var ui by remember(url) { mutableStateOf(ChatVideoUi()) }
-    var size by remember(url) { mutableStateOf<Size?>(null) }
     val player = remember(url) {
         apolloVideoPlayer(context, url).apply {
             setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
@@ -106,10 +99,6 @@ fun ChatVideoScreen(seq: Long) {
                     positionMs = player.currentPosition.coerceAtLeast(0),
                     durationMs = player.duration.coerceAtLeast(0),
                 )
-            }
-
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (videoSize.width > 0) size = Size(videoSize.width * videoSize.pixelWidthHeightRatio, videoSize.height.toFloat())
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -157,11 +146,7 @@ fun ChatVideoScreen(seq: Long) {
             player.play()
         },
     ) {
-        PlayerSurface(
-            player = player,
-            surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
-            modifier = Modifier.fillMaxSize().resizeWithContentScale(ContentScale.Fit, size),
-        )
+        VideoSurface(player)
     }
 }
 

@@ -1,5 +1,7 @@
 package dev.blahaj.apollo.ui.settings
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -83,6 +85,22 @@ class SettingsShotsTest : ScreenshotTest() {
                     altLabel = "Remove friend",
                     onAlt = {},
                 )
+            }
+        }
+    }
+
+    @Test
+    fun update() {
+        val release = dev.blahaj.apollo.data.AppRelease("0.1.3", "• Videos keep their shape\n• Apollo updates itself", "", 46_676_985, "")
+        shot("update") {
+            dev.blahaj.apollo.ui.theme.ApolloTheme(accent = dev.blahaj.apollo.ui.theme.ApolloAccent.HotPink, dark = true) {
+                androidx.compose.material3.Surface {
+                    androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(16.dp)) {
+                        UpdateContent(dev.blahaj.apollo.data.UpdateState.Available(release))
+                        UpdateContent(dev.blahaj.apollo.data.UpdateState.Downloading(release, 0.4f))
+                        UpdateContent(dev.blahaj.apollo.data.UpdateState.Ready(release, java.io.File("")))
+                    }
+                }
             }
         }
     }

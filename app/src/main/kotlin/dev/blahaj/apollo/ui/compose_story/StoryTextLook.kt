@@ -14,6 +14,7 @@ import dev.blahaj.apollo.ui.theme.PlainFamily
 import dev.blahaj.apollo.ui.theme.StoryClassic
 import dev.blahaj.apollo.ui.theme.StoryHeavy
 import dev.blahaj.apollo.ui.theme.StoryInks
+import kotlin.math.roundToInt
 
 // Typing, the editor and the posted picture all take their text from here, so they can't drift apart.
 
@@ -30,6 +31,17 @@ const val TEXT_MAX_WIDTH = 0.82f
 const val TEXT_PAD_X = 0.035f
 const val TEXT_PAD_Y = 0.02f
 const val TEXT_CORNER = 0.045f
+
+/**
+ * How wide the lines of a text may get before it is scaled, so that it wraps to the same width on the story at every
+ * size. A word that no longer fits stays whole and may stick out, as long as it fitted at the normal size.
+ */
+fun textWrapWidth(canvasWidth: Float, scale: Double, longestWord: Int): Int {
+    val widest = canvasWidth * TEXT_MAX_WIDTH
+    val withPlate = canvasWidth * (TEXT_MAX_WIDTH + 2 * TEXT_PAD_X)
+    val lines = withPlate / scale.toFloat() - canvasWidth * 2 * TEXT_PAD_X
+    return maxOf(lines, minOf(longestWord.toFloat(), widest)).roundToInt()
+}
 
 data class TextLook(val text: Color, val plate: Color?)
 

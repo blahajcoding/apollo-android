@@ -7,7 +7,7 @@ plugins {
     alias(libs.plugins.roborazzi)
 }
 // Raising this on main publishes a release. Each part stays below 100.
-val appVersion = "0.1.1"
+val appVersion = "0.1.2"
 
 // The release key lives outside the project. Without it, release builds come out unsigned.
 val signing = Properties().apply {
@@ -35,6 +35,8 @@ android {
         }
     }
     buildTypes {
+        // The same key where there is one, so development builds and releases can replace each other.
+        debug { signingConfigs.findByName("release")?.let { signingConfig = it } }
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")

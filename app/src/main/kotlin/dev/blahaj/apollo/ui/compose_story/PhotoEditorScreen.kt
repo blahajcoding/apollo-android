@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -99,6 +100,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -1423,7 +1425,7 @@ private fun EditorLayerItem(
 ) {
     val density = LocalDensity.current
     val gestureModifier = Modifier
-        .placeCenter(layer.x.toFloat() * canvasPxW, layer.y.toFloat() * canvasPxH)
+        .placeCenter(layer.x.toFloat() * canvasPxW, layer.y.toFloat() * canvasPxH, mayOutgrowParent = layer.kind == LAYER_TEXT)
         .graphicsLayer {
             rotationZ = layer.rotation.toFloat()
             scaleX = layer.scale.toFloat()
@@ -1508,7 +1510,11 @@ private fun EditorLayerItem(
         Text(
             text = layer.text.orEmpty(),
             style = storyTextStyle(layer.font, layer.align, look, layerTextSizePx(canvasPxW, 1.0, layer.font), density),
-            modifier = Modifier.widthIn(max = canvasW * TEXT_MAX_WIDTH),
+            modifier = Modifier.layout { measurable, _ ->
+                val longestWord = measurable.minIntrinsicWidth(Constraints.Infinity)
+                val words = measurable.measure(Constraints(maxWidth = textWrapWidth(canvasPxW, layer.scale, longestWord)))
+                layout(words.width, words.height) { words.place(0, 0) }
+            },
         )
     }
 }

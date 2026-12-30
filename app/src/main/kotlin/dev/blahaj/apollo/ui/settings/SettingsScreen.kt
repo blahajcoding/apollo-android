@@ -60,6 +60,7 @@ import dev.blahaj.apollo.ui.components.OfflineBanner
 import dev.blahaj.apollo.ui.components.SegIcon
 import dev.blahaj.apollo.ui.components.SegItem
 import dev.blahaj.apollo.ui.components.UnsupportedIcon
+import dev.blahaj.apollo.data.release
 import dev.blahaj.apollo.ui.nav.Route
 import kotlinx.coroutines.launch
 
@@ -71,6 +72,8 @@ data class SettingsUiState(
     val loading: Boolean = false,
     val error: String? = null,
     val sync: SyncStatus = SyncStatus.Idle,
+    /** A newer version of the app. */
+    val newVersion: String? = null,
 )
 
 @Composable
@@ -96,6 +99,7 @@ fun SettingsScreen() {
             showScores = settings.showScores,
             isDemo = repo.isDemo,
             sync = currentSync,
+            newVersion = LocalUpdater.current?.state?.collectAsStateWithLifecycle()?.value?.release?.version,
         )
         currentSync is SyncStatus.Error -> SettingsUiState(
             error = currentSync.message,
@@ -324,7 +328,7 @@ fun SettingsContent(
                                 index = 0,
                                 count = 2,
                                 title = "About",
-                                supporting = "Version ${BuildConfig.VERSION_NAME} · Unofficial app",
+                                supporting = state.newVersion?.let { "Version $it is available" } ?: "Version ${BuildConfig.VERSION_NAME} · Unofficial app",
                                 leading = { SegIcon(R.drawable.ic_info) },
                                 trailing = {
                                     Icon(

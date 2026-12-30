@@ -101,5 +101,7 @@ jobs:
           if gh release view "v$VERSION" > /dev/null 2>&1; then
             echo "v$VERSION is already out. Raise appVersion to publish a new one." >> "$GITHUB_STEP_SUMMARY"
           else
-            gh release create "v$VERSION" "$APK" "$APK.sha256" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
+            awk -v heading="## $VERSION" '$0 == heading { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+            grep -q '[^[:space:]]' notes.md || { echo "CHANGELOG.md says nothing about $VERSION"; exit 1; }
+            gh release create "v$VERSION" "$APK" "$APK.sha256" --target "$GITHUB_SHA" --title "$VERSION" --notes-file notes.md
           fi

@@ -6,11 +6,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextLayoutResult
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.blahaj.apollo.ScreenshotTest
 import dev.blahaj.apollo.ui.home.UiEnv
@@ -39,7 +41,7 @@ class StoryRenderTest : ScreenshotTest() {
         ),
     )
 
-    private fun compare() {
+    private fun compare(draft: StoryDraft = this.draft, shot: String = "story_posted_render") {
         // Typing hides the tools, so only the story itself is on screen.
         compose.setContent { UiEnv(repo = demoRepo()) { PhotoEditorContent(EditorState(draft, typing = true)) } }
         compose.waitForIdle()
@@ -48,7 +50,7 @@ class StoryRenderTest : ScreenshotTest() {
         val height = width * 16 / 9
         val posted = runBlocking { StoryBakery.renderBitmap(compose.activity, draft, width, height) }
         val shown = Bitmap.createBitmap(screen, (screen.width - width) / 2, (screen.height - height) / 2, width, height)
-        File("../.crew/shots/story_posted_render.png").outputStream().use { posted.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File("../.crew/shots/$shot.png").outputStream().use { posted.compress(Bitmap.CompressFormat.PNG, 100, it) }
         var different = 0
         var total = 0
         for (y in height / 20 until height * 19 / 20 step 2) for (x in width / 20 until width * 19 / 20 step 2) {
@@ -67,6 +69,54 @@ class StoryRenderTest : ScreenshotTest() {
     @Test
     @Config(fontScale = 1.3f)
     fun postedPictureLooksLikeTheEditorWithLargePhoneText() = compare()
+
+    private val words = "These words go over a few lines on the story"
+
+    @Test
+    fun resizedTextWrapsAgainInTheEditorAndThePost() = compare(
+        StoryDraft(
+            "d",
+            layers = listOf(
+                text("small", words, 0.12, backdrop = BACKDROP_BLACK, scale = 0.5),
+                text("large", words, 0.55, backdrop = BACKDROP_COLOUR, ink = 6, scale = 2.0, align = 0),
+            ),
+        ),
+        "story_text_resized",
+    )
+
+    @Test
+    fun pinchedTextStaysInsideTheStory() {
+        var scale by mutableStateOf(1.0)
+        compose.setContent {
+            UiEnv(repo = demoRepo()) {
+                PhotoEditorContent(EditorState(StoryDraft("d", layers = listOf(text("a", words, 0.5, scale = scale))), typing = true))
+            }
+        }
+        val root = compose.onRoot().fetchSemanticsNode().size
+        val canvas = minOf(root.width, root.height * 9 / 16).toFloat()
+        val lines = listOf(0.5, 1.0, 1.5, 2.0).map {
+            scale = it
+            compose.waitForIdle()
+            val layouts = mutableListOf<TextLayoutResult>()
+            val node = compose.onNodeWithText(words).fetchSemanticsNode()
+            node.config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            val shown = node.boundsInRoot
+            assertTrue("at $it it is ${shown.width / canvas} of the story", shown.width <= canvas * 0.9f)
+            assertEquals("centre at $it", root.width / 2f, shown.center.x, 2f)
+            layouts.single().lineCount
+        }
+        assertEquals("larger text needs more lines: $lines", lines.sorted().distinct(), lines)
+    }
+
+    @Test
+    fun wrappingFollowsTheSize() {
+        assertEquals(820, textWrapWidth(1000f, 1.0, 300))
+        assertEquals(1710, textWrapWidth(1000f, 0.5, 300))
+        assertEquals(375, textWrapWidth(1000f, 2.0, 300))
+        // A long word stays whole, but no wider than it was allowed to be at the normal size.
+        assertEquals(500, textWrapWidth(1000f, 4.0, 500))
+        assertEquals(820, textWrapWidth(1000f, 4.0, 2000))
+    }
 
     @Test
     fun backgroundsStayReadable() {

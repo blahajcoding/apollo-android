@@ -14,9 +14,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.compose.PlayerSurface
 import dev.blahaj.apollo.client.DEFAULT_APOLLO_BASE_URL
 import dev.blahaj.apollo.data.SessionStore
+import dev.blahaj.apollo.ui.video.VideoSurface
 import java.net.URI
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
@@ -100,7 +100,7 @@ fun StoryVideoPlayer(
         }
     }
 
-    PlayerSurface(player = player, modifier = modifier)
+    VideoSurface(player, modifier)
 }
 
 /** Not yet prepared. The session goes only to Apollo's own server. */

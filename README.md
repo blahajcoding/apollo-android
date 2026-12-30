@@ -6,7 +6,7 @@ An unofficial Android app for Apollo Social, in Material 3 Expressive. Not affil
 
 ## Install
 
-Get the APK from the [latest release](https://github.com/blahajcoding/apollo-android/releases/latest). It needs Android 12 or newer. Android asks you to allow installs from wherever you open it, and Play Protect may warn you because it isn't from the Play Store. New versions install over the old one.
+Get the APK from the [latest release](https://github.com/blahajcoding/apollo-android/releases/latest). It needs Android 12 or newer. Android asks you to allow installs from wherever you open it, and Play Protect may warn you because it isn't from the Play Store. The app tells you about new versions and installs them from here; Settings, About, Updates checks right away.
 
 **Try the demo** shows the app with made-up people, without an account.
 
@@ -33,6 +33,6 @@ You need JDK 21 and the Android SDK.
 
 ## Releases
 
-GitHub Actions tests every push. On `main` it also builds a signed APK, kept with the run. To publish a new version, raise `appVersion` in [`app/build.gradle.kts`](app/build.gradle.kts) and push.
+GitHub Actions tests every push. On `main` it also builds a signed APK, kept with the run. To publish a new version, add a section to [`CHANGELOG.md`](CHANGELOG.md), raise `appVersion` in [`app/build.gradle.kts`](app/build.gradle.kts) and push. Installed copies find it within a few hours of being opened.
 
 Bug reports are welcome. Please include your phone model and Android version.

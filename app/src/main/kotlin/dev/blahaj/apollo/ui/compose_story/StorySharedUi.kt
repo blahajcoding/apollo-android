@@ -32,6 +32,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -40,9 +43,10 @@ import dev.blahaj.apollo.ui.theme.MediaColors
 import dev.blahaj.apollo.ui.theme.StoryInks
 import kotlin.math.roundToInt
 
-fun Modifier.placeCenter(centerX: Float, centerY: Float): Modifier = this.layout { measurable, constraints ->
-    val placeable = measurable.measure(constraints)
-    layout(placeable.width, placeable.height) {
+fun Modifier.placeCenter(centerX: Float, centerY: Float, mayOutgrowParent: Boolean = false): Modifier = this.layout { measurable, constraints ->
+    val placeable = measurable.measure(if (mayOutgrowParent) Constraints() else constraints)
+    // Reporting more than the parent allows would move it off its centre.
+    layout(constraints.constrainWidth(placeable.width), constraints.constrainHeight(placeable.height)) {
         placeable.place((centerX - placeable.width / 2f).roundToInt(), (centerY - placeable.height / 2f).roundToInt())
     }
 }

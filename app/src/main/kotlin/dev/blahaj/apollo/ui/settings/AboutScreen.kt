@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +28,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import dev.blahaj.apollo.BuildConfig
 import dev.blahaj.apollo.R
+import dev.blahaj.apollo.data.UpdateState
+import dev.blahaj.apollo.data.release
 import dev.blahaj.apollo.ui.LocalNavigator
 import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.components.ApolloSheet
@@ -39,15 +42,19 @@ import dev.blahaj.apollo.ui.components.SectionHeader
 data class AboutUiState(
     val isDemo: Boolean = false,
     val version: String = BuildConfig.VERSION_NAME,
+    val update: UpdateState = UpdateState.Idle,
 )
 
 @Composable
 fun AboutScreen() {
     val navigator = LocalNavigator.current
     val repo = LocalRepo.current
+    val updater = LocalUpdater.current
+    val update = updater?.state?.collectAsState()?.value ?: UpdateState.Idle
     AboutContent(
-        state = AboutUiState(isDemo = repo.isDemo),
+        state = AboutUiState(isDemo = repo.isDemo, update = update),
         onBack = { navigator.back() },
+        onUpdate = { if (update.release != null) updater?.show() else updater?.check() },
     )
 }
 
@@ -56,6 +63,7 @@ fun AboutScreen() {
 fun AboutContent(
     state: AboutUiState,
     onBack: () -> Unit = {},
+    onUpdate: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -127,6 +135,18 @@ fun AboutContent(
                         text = "Unofficial app. Not affiliated with Apollo Social.",
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+            item {
+                Column(Modifier.padding(horizontal = 16.dp).padding(top = 16.dp)) {
+                    SegItem(
+                        index = 0,
+                        count = 1,
+                        title = "Updates",
+                        supporting = updateLine(state.update),
+                        leading = { SegIcon(R.drawable.ic_arrow_downward) },
+                        onClick = onUpdate,
                     )
                 }
             }

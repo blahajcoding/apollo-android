@@ -34,6 +34,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -263,10 +264,12 @@ object StoryBakery {
     /** Laid out by the same engine and style as on screen, so faces, line breaks and emoji come out the same. */
     private fun drawTextItem(canvas: Canvas, text: TextMeasurer, item: BakeItem.TextItem, w: Float, h: Float) {
         val look = textLook(item.ink, item.backdrop)
+        val style = storyTextStyle(item.font, item.align, look, layerTextSizePx(w, 1.0, item.font), ONE_TO_ONE)
+        val longestWord = ceil(text.measure(item.text, style).multiParagraph.intrinsics.minIntrinsicWidth).toInt()
         val layout = text.measure(
             text = item.text,
-            style = storyTextStyle(item.font, item.align, look, layerTextSizePx(w, 1.0, item.font), ONE_TO_ONE),
-            constraints = Constraints(maxWidth = (w * TEXT_MAX_WIDTH).roundToInt()),
+            style = style,
+            constraints = Constraints(maxWidth = textWrapWidth(w, item.scale, longestWord)),
         )
         val halfWidth = layout.size.width / 2f
         val halfHeight = layout.size.height / 2f

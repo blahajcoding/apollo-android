@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -28,7 +27,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.FrameDropEffect
@@ -46,9 +44,6 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
-import androidx.media3.ui.compose.PlayerSurface
-import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
-import androidx.media3.ui.compose.modifiers.resizeWithContentScale
 import dev.blahaj.apollo.data.PreparedVideo
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -242,7 +237,6 @@ internal object PhoneVideoTools : VideoTools {
     ) {
         val context = LocalContext.current
         val ready by rememberUpdatedState(onReady)
-        var size by remember(clip.source) { mutableStateOf<Size?>(null) }
         val player = remember(clip.source) {
             ExoPlayer.Builder(context.applicationContext)
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
@@ -252,10 +246,6 @@ internal object PhoneVideoTools : VideoTools {
         }
         DisposableEffect(player) {
             val listener = object : Player.Listener {
-                override fun onVideoSizeChanged(videoSize: VideoSize) {
-                    if (videoSize.width > 0) size = Size(videoSize.width * videoSize.pixelWidthHeightRatio, videoSize.height.toFloat())
-                }
-
                 override fun onRenderedFirstFrame() = ready()
 
                 // The still picture stays; converting it later says what is wrong.
@@ -280,12 +270,7 @@ internal object PhoneVideoTools : VideoTools {
         }
         LaunchedEffect(player, playing) { player.playWhenReady = playing }
         LaunchedEffect(player, muted) { player.volume = if (muted) 0f else 1f }
-        PlayerSurface(
-            player = player,
-            // Unlike a SurfaceView this one follows clipping, zooming and page animations.
-            surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
-            modifier = modifier.resizeWithContentScale(contentScale, size),
-        )
+        VideoSurface(player, modifier, contentScale)
     }
 }
 

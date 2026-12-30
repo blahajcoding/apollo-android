@@ -88,7 +88,9 @@ import dev.blahaj.apollo.ui.settings.AboutScreen
 import dev.blahaj.apollo.ui.settings.CustomizeScreen
 import dev.blahaj.apollo.ui.settings.LocalSettingsStore
 import dev.blahaj.apollo.ui.settings.ProfilePrivacyScreen
+import dev.blahaj.apollo.ui.settings.LocalUpdater
 import dev.blahaj.apollo.ui.settings.SettingsScreen
+import dev.blahaj.apollo.ui.settings.UpdatePrompt
 import dev.blahaj.apollo.ui.stories.StoryViewerScreen
 import dev.blahaj.apollo.ui.theme.ApolloAccent
 import dev.blahaj.apollo.ui.theme.ApolloTheme
@@ -136,9 +138,11 @@ fun AppRoot(
                     exitDemo = { graph.signOut() },
                 )
             }
-            CompositionLocalProvider(LocalAuthActions provides authActions) {
+            CompositionLocalProvider(LocalAuthActions provides authActions, LocalUpdater provides graph.updater) {
                 val currentRepo = repo
                 if (currentRepo == null) {
+                    // Also here: an update may be what makes signing in work again.
+                    UpdatePrompt(graph.updater)
                     SignInScreen(
                         graph = graph,
                         redirectUrl = redirectUrl,
@@ -303,6 +307,7 @@ private fun SignedInNav(
     }
 
     AskToNotify(graph)
+    UpdatePrompt(graph.updater, quietPlace = { backStack.size == 1 })
     UnsentStories(navigator, snackbar, shown = { (backStack.lastOrNull() as? Route.PhotoEditor)?.draftId })
 
     when (backStack.lastOrNull()) {
