@@ -13,10 +13,11 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun ConfirmDialog(
     title: String,
-    body: String,
     confirm: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    body: String? = null,
+    dismiss: String = "Cancel",
     destructive: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -25,7 +26,7 @@ fun ConfirmDialog(
         onDismissRequest = onDismiss,
         modifier = modifier,
         title = { Text(title, style = MaterialTheme.typography.headlineSmall) },
-        text = { Text(body, style = MaterialTheme.typography.bodyMedium) },
+        text = body?.let { { Text(it, style = MaterialTheme.typography.bodyMedium) } },
         confirmButton = {
             TextButton(onClick = onConfirm, shapes = ButtonDefaults.shapes()) {
                 Text(
@@ -35,7 +36,7 @@ fun ConfirmDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(dismiss) }
         },
         shape = RoundedCornerShape(28.dp),
         containerColor = scheme.surfaceContainerHigh,

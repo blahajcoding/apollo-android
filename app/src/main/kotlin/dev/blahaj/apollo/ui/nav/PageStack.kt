@@ -1,0 +1,358 @@
+package dev.blahaj.apollo.ui.nav
+
+import android.view.RoundedCorner
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
+import dev.blahaj.apollo.ui.theme.reducedMotion
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.launch
+
+/** How a page arrives and leaves. */
+enum class PageMotion {
+    /** In from the side. */
+    Slide,
+
+    /** Up from the bottom, for pages with a close button. */
+    Rise,
+
+    /** Grows out of the thing that was tapped, or fades in when that isn't on screen. */
+    Zoom,
+}
+
+/** False for a page that is under another one or on its way out. */
+val LocalPageOnTop = compositionLocalOf { true }
+
+/** A [BackHandler] that only acts while its page is the one in use, not while it slides away. */
+@Composable
+fun PageBackHandler(enabled: Boolean = true, onBack: () -> Unit) {
+    BackHandler(enabled = enabled && LocalPageOnTop.current, onBack = onBack)
+}
+
+/** Where things that grow into a page are on screen, by key. */
+class ZoomOrigins {
+    internal val bounds = HashMap<String, Rect>()
+}
+
+val LocalZoomOrigins = staticCompositionLocalOf<ZoomOrigins?> { null }
+
+@Composable
+fun Modifier.zoomOrigin(key: String): Modifier {
+    val origins = LocalZoomOrigins.current ?: return this
+    DisposableEffect(origins, key) { onDispose { origins.bounds.remove(key) } }
+    return onGloballyPositioned { origins.bounds[key] = it.boundsInRoot() }
+}
+
+@Stable
+internal class Page(val id: String, val route: Route, shown: Float) {
+    /** 0 = off screen, 1 = in place. */
+    val shown = Animatable(shown)
+
+    /** How far a back gesture has pulled this page, 0 to 1. Separate from [shown] so a gesture can start while the page is still arriving. */
+    val back = Animatable(0f)
+
+    /** 1 when the gesture pulls to the right, -1 to the left. */
+    var direction by mutableFloatStateOf(1f)
+    var dragY by mutableFloatStateOf(0f)
+    var leaving by mutableStateOf(false)
+}
+
+@Stable
+internal class PageStackState {
+    /** Pages being drawn, lowest first: the one in use, the one under it during a movement, and any on their way out. */
+    val pages = mutableStateListOf<Page>()
+    private var ids: List<String> = emptyList()
+    private var gesture = false
+
+    val top: Page? get() = pages.lastOrNull { !it.leaving }
+
+    fun sync(stack: List<Route>) {
+        val newIds = stack.mapIndexed { index, route -> "$index:$route" }
+        if (newIds == ids || stack.isEmpty()) return
+        val grew = newIds.size >= ids.size
+        ids = newIds
+        val topId = newIds.last()
+        val oldTop = top
+        if (oldTop == null) {
+            pages.add(Page(topId, stack.last(), shown = 1f))
+            return
+        }
+        if (oldTop.id == topId) return
+        val existing = pages.firstOrNull { it.id == topId }
+        if (grew) {
+            if (existing != null) {
+                pages.remove(existing)
+                existing.leaving = false
+                pages.add(existing)
+            } else {
+                pages.add(Page(topId, stack.last(), shown = 0f))
+            }
+        } else {
+            oldTop.leaving = true
+            if (existing != null) {
+                existing.leaving = false
+            } else {
+                pages.add(pages.indexOf(oldTop), Page(topId, stack.last(), shown = 1f))
+            }
+            pages.removeAll { !it.leaving && it.id != topId }
+        }
+    }
+
+    /** Puts the page a back gesture leads to under the current one. */
+    fun startGesture(stack: List<Route>): Page? {
+        gesture = true
+        val top = top ?: return null
+        if (stack.size < 2) return top
+        val underId = "${stack.size - 2}:${stack[stack.size - 2]}"
+        val under = pages.firstOrNull { it.id == underId }
+        if (under == null) {
+            pages.add(pages.indexOf(top), Page(underId, stack[stack.size - 2], shown = 1f))
+        } else {
+            under.leaving = false
+        }
+        return top
+    }
+
+    fun endGesture() {
+        gesture = false
+    }
+
+    /** Stops drawing whatever the page in use covers completely. */
+    fun settle() {
+        val top = top ?: return
+        if (gesture || top.shown.value != 1f || top.back.value != 0f) return
+        repeat(pages.indexOf(top)) { pages.removeAt(0) }
+    }
+
+    fun gone(page: Page) {
+        if (page.leaving) pages.remove(page)
+    }
+
+    fun isInUse(id: String): Boolean = id in ids || pages.any { it.id == id }
+}
+
+private val BackEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
+private const val SCRIM = 0.32f
+
+/**
+ * Shows the last page of [stack]. A back gesture pulls it aside to show the page below, and can start, stop or turn around at any moment,
+ * also while a page is still moving.
+ */
+@Composable
+internal fun PageStack(
+    stack: List<Route>,
+    motionFor: (Route) -> PageMotion,
+    zoomKey: (Route) -> String?,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable (Route) -> Unit,
+) {
+    val state = remember { PageStackState() }
+    state.sync(stack.toList())
+    val scope = rememberCoroutineScope()
+    val holder = rememberSaveableStateHolder()
+    val origins = remember { ZoomOrigins() }
+    val reduced = reducedMotion()
+    val currentOnBack by rememberUpdatedState(onBack)
+    val moveSpec: FiniteAnimationSpec<Float> =
+        if (reduced) snap() else spring(dampingRatio = 1f, stiffness = 420f, visibilityThreshold = 0.001f)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val view = LocalView.current
+    val deviceCorner = remember(view, view.rootWindowInsets) {
+        view.rootWindowInsets?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f
+    }
+
+    // Registered before the pages, so a page's own back handling (discard dialogs, sheets) goes first.
+    PredictiveBackHandler(enabled = stack.size > 1) { events ->
+        var page: Page? = null
+        var startY = 0f
+        try {
+            events.collect { event ->
+                val current = page ?: state.startGesture(stack)?.also {
+                    page = it
+                    startY = event.touchY
+                    it.direction = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                }
+                current?.dragY = event.touchY - startY
+                val target = BackEasing.transform(event.progress.coerceIn(0f, 1f))
+                scope.launch {
+                    current?.back?.animateTo(target, if (reduced) snap() else spring(stiffness = Spring.StiffnessHigh))
+                }
+            }
+            state.endGesture()
+            currentOnBack()
+        } catch (cancelled: CancellationException) {
+            state.endGesture()
+            page?.let { pulled ->
+                scope.launch {
+                    pulled.back.animateTo(0f, if (reduced) snap() else spring(stiffness = Spring.StiffnessMediumLow))
+                    state.settle()
+                }
+            }
+            throw cancelled
+        }
+    }
+
+    val seen = remember { HashSet<String>() }
+    CompositionLocalProvider(LocalZoomOrigins provides origins) {
+        Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+            val top = state.top
+            state.pages.toList().forEach { page ->
+                key(page.id) {
+                    seen.add(page.id)
+                    val onTop = page === top
+                    val keyboard = LocalSoftwareKeyboardController.current
+                    LaunchedEffect(page, page.leaving, moveSpec) {
+                        if (page.leaving) {
+                            keyboard?.hide()
+                            page.shown.animateTo(0f, moveSpec)
+                            state.gone(page)
+                        } else {
+                            page.shown.animateTo(1f, moveSpec)
+                            state.settle()
+                        }
+                    }
+                    DisposableEffect(page) {
+                        onDispose {
+                            if (!state.isInUse(page.id)) holder.removeState(page.id)
+                        }
+                    }
+                    val motion = motionFor(page.route)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawBehind {
+                                val alpha = SCRIM * page.shown.value * (1f - 0.4f * page.back.value)
+                                if (page.shown.value < 1f || page.back.value > 0f) drawRect(Color.Black, alpha = alpha.coerceIn(0f, 1f))
+                            },
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    movePage(page, motion, deviceCorner, rtl, reduced, zoomKey(page.route)?.let { origins.bounds[it] })
+                                }
+                                .then(if (onTop) Modifier else Modifier.untouchable()),
+                        ) {
+                            CompositionLocalProvider(LocalPageOnTop provides onTop) {
+                                holder.SaveableStateProvider(page.id) { content(page.route) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    DisposableEffect(stack.size) {
+        // Pages dropped from the middle of the stack never get drawn again, so their saved state goes here.
+        val dropped = seen.filterNot(state::isInUse)
+        dropped.forEach(holder::removeState)
+        seen.removeAll(dropped.toSet())
+        onDispose { }
+    }
+}
+
+private fun Modifier.untouchable(): Modifier = this
+    .clearAndSetSemantics { }
+    .pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+        }
+    }
+
+private fun GraphicsLayerScope.movePage(
+    page: Page,
+    motion: PageMotion,
+    deviceCorner: Float,
+    rtl: Boolean,
+    reduced: Boolean,
+    origin: Rect?,
+) {
+    val shown = page.shown.value
+    val back = page.back.value
+    if (shown == 1f && back == 0f) return
+    val away = 1f - shown
+    val pulled = 1f - 0.1f * back
+    val side = if (back > 0f) page.direction else if (rtl) -1f else 1f
+    var corner = lerp(0f, deviceCorner.coerceAtLeast(28.dp.toPx()), (back * 4f + away * 4f).coerceIn(0f, 1f))
+    var visibleHeight = size.height
+    var x = side * back * size.width * 0.14f
+    var y = back * (page.dragY / size.height).coerceIn(-1f, 1f) * size.height * 0.05f
+    var scale = pulled
+    if (reduced) {
+        alpha = shown
+    } else {
+        when (motion) {
+            PageMotion.Slide -> x += side * away * size.width
+            // After a sideways pull it carries on sideways.
+            PageMotion.Rise -> if (back > 0f) x += side * away * size.width else y += away * size.height
+            PageMotion.Zoom -> if (origin != null && origin.width > 0f) {
+                scale = lerp(origin.width / size.width, pulled, shown)
+                x = lerp(origin.center.x - size.width / 2f, x, shown)
+                y = lerp(origin.center.y - size.height / 2f, y, shown)
+                visibleHeight = lerp((origin.height / origin.width * size.width).coerceAtMost(size.height), size.height, shown)
+                corner = lerp(size.width * 0.3f, corner, shown)
+                alpha = (shown * 5f).coerceIn(0f, 1f)
+            } else {
+                scale = pulled * lerp(0.88f, 1f, shown)
+                alpha = shown.coerceIn(0f, 1f)
+            }
+        }
+    }
+    translationX = x
+    translationY = y
+    scaleX = scale
+    scaleY = scale
+    clip = true
+    shape = GenericShape { size, _ ->
+        val top = (size.height - visibleHeight) / 2f
+        addRoundRect(RoundRect(0f, top, size.width, top + visibleHeight, CornerRadius(corner)))
+    }
+}

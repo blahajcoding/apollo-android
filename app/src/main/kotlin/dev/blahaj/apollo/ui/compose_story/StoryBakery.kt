@@ -225,7 +225,7 @@ object StoryBakery {
         canvas.save()
         canvas.rotate(item.rotation.toFloat(), cx, cy)
         if (item.plate) {
-            val plate = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = MediaColors.textPlate.toArgb() }
+            val plate = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = textPlateColor(item.ink).toArgb() }
             val padH = sizePx * 0.42f
             val padV = sizePx * 0.24f
             val rect = RectF(

@@ -371,6 +371,13 @@ class NotesPollsTest {
     }
 
     @Test
+    fun photoStoryWithoutWordsStillSendsText() = runBlocking {
+        server.enqueue(jsonResponse("""{"id":"story-photo"}"""))
+        client().createStory(CreateStoryOptions(photo = "AAAA"))
+        assertEquals("", server.takeRequest().jsonObject().stringField("text"))
+    }
+
+    @Test
     fun createStoryAttachesPollDefaultsNormalizesSongLinkAndValidates() = runBlocking {
         server.enqueue(jsonResponse("""{"id":"story-p4"}"""))
         server.enqueue(jsonResponse("""{"id":"story-p5"}"""))

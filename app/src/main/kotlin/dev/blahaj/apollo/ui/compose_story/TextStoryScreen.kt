@@ -1,13 +1,17 @@
 package dev.blahaj.apollo.ui.compose_story
 
 import android.content.Context
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,13 +38,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -62,7 +67,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
@@ -70,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.blahaj.apollo.R
+import dev.blahaj.apollo.ui.nav.PageBackHandler
 import dev.blahaj.apollo.client.UserProfile
 import dev.blahaj.apollo.ui.LocalNavigator
 import dev.blahaj.apollo.ui.LocalRepo
@@ -95,114 +100,27 @@ fun TextStoryScreen() {
     val state by repo.state.collectAsStateWithLifecycle()
     val store = remember(context) { StoryDraftStore(File(context.filesDir, "story_drafts")) }
 
-    var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
-    var fontIndex by rememberSaveable { mutableIntStateOf(0) }
-    var alignIndex by rememberSaveable { mutableIntStateOf(1) }
-    var inkIndex by rememberSaveable { mutableIntStateOf(0) }
-    var stripVisible by rememberSaveable { mutableStateOf(true) }
+    val text = rememberSaveable(saver = StoryTextState.Saver) { StoryTextState() }
     var showDiscard by remember { mutableStateOf(false) }
-    val focusRequester = remember { FocusRequester() }
 
-    val friends = state?.friends.orEmpty()
-    val cursor = value.selection.min.coerceIn(0, value.text.length)
-    val beforeCursor = value.text.substring(0, cursor)
-    val atIndex = beforeCursor.lastIndexOf('@')
-    val mentionQuery: String? = if (atIndex >= 0 && beforeCursor.substring(atIndex + 1).none { it.isWhitespace() }) {
-        beforeCursor.substring(atIndex + 1)
-    } else {
-        null
-    }
-    val mentionActive = mentionQuery != null
-    val mentionMatches = if (mentionQuery != null) {
-        friends.filter { person ->
-            person.username.contains(mentionQuery, ignoreCase = true) ||
-                person.name.contains(mentionQuery, ignoreCase = true)
-        }
-    } else {
-        emptyList()
-    }
-
-    LaunchedEffect(Unit) {
-        runCatching { focusRequester.requestFocus() }
-    }
-
-    fun updateValue(next: TextFieldValue) {
-        value = if (next.text.length > STORY_TEXT_LIMIT) {
-            next.copy(
-                text = next.text.take(STORY_TEXT_LIMIT),
-                selection = androidx.compose.ui.text.TextRange(
-                    next.selection.start.coerceAtMost(STORY_TEXT_LIMIT),
-                    next.selection.end.coerceAtMost(STORY_TEXT_LIMIT),
-                ),
-            )
-        } else {
-            next
-        }
-    }
-
-    fun insertText(snippet: String) {
-        val start = value.selection.min.coerceIn(0, value.text.length)
-        val end = value.selection.max.coerceIn(0, value.text.length)
-        val updated = value.text.substring(0, start) + snippet + value.text.substring(end)
-        val newCursor = (start + snippet.length).coerceAtMost(STORY_TEXT_LIMIT)
-        updateValue(TextFieldValue(updated, androidx.compose.ui.text.TextRange(newCursor)))
-    }
-
-    fun insertMention(person: UserProfile) {
-        val start = value.selection.min.coerceIn(0, value.text.length)
-        val prefix = value.text.substring(0, start)
-        val lastAt = prefix.lastIndexOf('@')
-        val replaceStart = if (lastAt >= 0) lastAt else start
-        val suffix = value.text.substring(start)
-        val mention = "@${person.username} "
-        val updated = value.text.substring(0, replaceStart) + mention + suffix
-        val newCursor = (replaceStart + mention.length).coerceAtMost(STORY_TEXT_LIMIT)
-        updateValue(TextFieldValue(updated, androidx.compose.ui.text.TextRange(newCursor)))
+    fun close() {
+        if (text.value.text.isNotEmpty()) showDiscard = true else nav.back()
     }
 
     fun goNext() {
-        val text = value.text.trim()
-        if (text.isEmpty()) return
         val id = store.newId()
-        val draft = StoryDraftFactory.textDraft(
-            id = id,
-            clientId = id,
-            text = value.text,
-            font = fontIndex,
-            align = alignIndex,
-            ink = inkIndex,
-        )
-        store.save(draft)
+        store.save(StoryDraft(id = id).withText(text) { "text-base" })
         nav.go(Route.PhotoEditor(id))
     }
 
-    BackHandler {
-        if (value.text.isNotEmpty()) showDiscard = true else nav.back()
-    }
+    PageBackHandler { close() }
 
-    TextStoryContent(
-        value = value,
-        onValueChange = { updateValue(it) },
-        fontIndex = fontIndex,
-        alignIndex = alignIndex,
-        inkIndex = inkIndex,
-        stripVisible = stripVisible,
-        mentionActive = mentionActive,
-        mentionMatches = mentionMatches,
+    StoryTextEditor(
+        text = text,
+        friends = state?.friends.orEmpty(),
         isDemo = repo.isDemo,
-        textLimitReached = value.text.length >= STORY_TEXT_LIMIT,
-        focusRequester = focusRequester,
-        onFontCycle = { fontIndex = (fontIndex + 1) % StoryFontNames.size },
-        onAlignCycle = { alignIndex = (alignIndex + 1) % 3 },
-        onInkSelect = { inkIndex = it },
-        onPaletteToggle = { stripVisible = !stripVisible },
-        onInsertAt = {
-            insertText("@")
-            runCatching { focusRequester.requestFocus() }
-        },
-        onMentionClick = { insertMention(it) },
-        onClose = { if (value.text.isNotEmpty()) showDiscard = true else nav.back() },
-        onNext = { goNext() },
+        onClose = { close() },
+        onDone = { goNext() },
     )
 
     if (showDiscard) {
@@ -220,68 +138,74 @@ fun TextStoryScreen() {
     }
 }
 
+/**
+ * Typing right on the story, as on iPhone: the words sit where they will end up, with their colour, face and side chosen below.
+ * [onPhoto] leaves the story behind it visible and only darkens it.
+ */
 @Composable
-fun TextStoryContent(
-    value: TextFieldValue,
-    onValueChange: (TextFieldValue) -> Unit,
-    fontIndex: Int,
-    alignIndex: Int,
-    inkIndex: Int,
-    stripVisible: Boolean,
-    mentionActive: Boolean,
-    mentionMatches: List<UserProfile>,
-    isDemo: Boolean,
-    textLimitReached: Boolean = false,
-    focusRequester: FocusRequester? = null,
-    onFontCycle: () -> Unit = {},
-    onAlignCycle: () -> Unit = {},
-    onInkSelect: (Int) -> Unit = {},
-    onPaletteToggle: () -> Unit = {},
-    onInsertAt: () -> Unit = {},
-    onMentionClick: (UserProfile) -> Unit = {},
-    onClose: () -> Unit = {},
-    onNext: () -> Unit = {},
+fun StoryTextEditor(
+    text: StoryTextState,
+    friends: List<UserProfile>,
+    onClose: () -> Unit,
+    onDone: () -> Unit,
     modifier: Modifier = Modifier,
+    isDemo: Boolean = false,
+    onPhoto: Boolean = false,
 ) {
     val density = LocalDensity.current
-    val cappedFontScale = min(density.fontScale, 1.3f)
-    val fontSize = (34f * cappedFontScale / density.fontScale).sp
-    val inkColor = StoryInks.getOrElse(inkIndex) { StoryInks.first() }.second
-    val plateColor = if (inkIndex == 1) Color.White.copy(alpha = 0.8f) else MediaColors.textPlate
-    val textStyle = storyFontStyle(fontIndex, fontSize).copy(color = inkColor)
-    val alignment = when (alignIndex) {
-        0 -> Alignment.CenterStart
-        2 -> Alignment.CenterEnd
-        else -> Alignment.Center
-    }
+    val value = text.value
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .drawBehind { drawRect(brush = emberBrush(size.width, size.height)) }
+            .drawBehind {
+                if (onPhoto) drawRect(Color.Black.copy(alpha = 0.55f)) else drawRect(brush = emberBrush(size.width, size.height))
+            }
+            .pointerInput(Unit) { detectTapGestures { runCatching { focusRequester.requestFocus() } } }
             .imePadding(),
     ) {
+        val storyWidth = maxWidth
+        val cappedFontScale = min(density.fontScale, 1.3f)
+        // The same size it gets on the story, so nothing jumps when typing is done.
+        val fontSize = (layerTextSizePx(storyWidth.value, 1.0, text.font) * cappedFontScale / density.fontScale).sp
+        val textStyle = storyFontStyle(text.font, fontSize).copy(
+            color = StoryInks.getOrElse(text.ink) { StoryInks.first() }.second,
+            textAlign = when (text.align) {
+                0 -> TextAlign.Start
+                2 -> TextAlign.End
+                else -> TextAlign.Center
+            },
+        )
+        val side by animateFloatAsState(
+            targetValue = (text.align - 1).toFloat(),
+            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+            label = "textSide",
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp)
+                .padding(horizontal = storyWidth * 0.055f)
                 .padding(top = 88.dp, bottom = 168.dp),
-            contentAlignment = alignment,
+            contentAlignment = BiasAlignment(side, 0f),
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(plateColor)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .onSizeChanged { text.plateWidth = it.width / with(density) { storyWidth.toPx() } }
+                    .clip(RoundedCornerShape((storyWidth.value * 0.06f).dp))
+                    .background(textPlateColor(text.ink))
+                    .padding(horizontal = (storyWidth.value * 0.035f).dp, vertical = (storyWidth.value * 0.02f).dp),
             ) {
                 BasicTextField(
                     value = value,
-                    onValueChange = onValueChange,
+                    onValueChange = text::update,
                     textStyle = textStyle,
-                    cursorBrush = SolidColor(Color.White),
+                    cursorBrush = SolidColor(textStyle.color),
                     modifier = Modifier
-                        .widthIn(max = 335.dp)
-                        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                        .widthIn(min = 12.dp, max = storyWidth * 0.82f)
+                        .width(IntrinsicSize.Max)
+                        .focusRequester(focusRequester)
                         .semantics { contentDescription = "Story text" },
                 )
             }
@@ -296,12 +220,12 @@ fun TextStoryContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            MediaIconButton(icon = R.drawable.ic_close, label = "Close text story", onClick = onClose)
+            MediaIconButton(icon = R.drawable.ic_close, label = "Close text", onClick = onClose)
             if (isDemo) DemoChip(media = true)
             Spacer(Modifier.weight(1f))
             Button(
-                onClick = onNext,
-                enabled = value.text.isNotBlank(),
+                onClick = onDone,
+                enabled = value.text.isNotBlank() || text.layerId != null,
                 shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(50)),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color.White,
@@ -311,7 +235,7 @@ fun TextStoryContent(
                 ),
                 modifier = Modifier.height(48.dp),
             ) {
-                Text("Next", style = MaterialTheme.typography.labelLargeEmphasized)
+                Text("Done", style = MaterialTheme.typography.labelLargeEmphasized)
             }
         }
 
@@ -327,7 +251,7 @@ fun TextStoryContent(
                 Text(
                     text = "${value.text.length}/$STORY_TEXT_LIMIT",
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (textLimitReached) Color.White else Color.White.copy(alpha = 0.8f),
+                    color = if (value.text.length >= STORY_TEXT_LIMIT) Color.White else Color.White.copy(alpha = 0.8f),
                     textAlign = TextAlign.End,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -335,6 +259,7 @@ fun TextStoryContent(
                 )
                 Spacer(Modifier.height(4.dp))
             }
+            val mentionActive = text.mentionQuery != null
             if (mentionActive) {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -342,12 +267,12 @@ fun TextStoryContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    items(mentionMatches, key = { it.id }) { person ->
-                        MentionChip(person = person, onClick = { onMentionClick(person) })
+                    items(text.matches(friends), key = { it.id }) { person ->
+                        MentionChip(person = person, onClick = { text.insertMention(person) })
                     }
                 }
-            } else if (stripVisible) {
-                ColourStrip(selected = inkIndex, onSelect = onInkSelect)
+            } else if (text.stripVisible) {
+                ColourStrip(selected = text.ink, onSelect = { text.ink = it })
             }
             Spacer(Modifier.height(8.dp))
             Row(
@@ -359,32 +284,35 @@ fun TextStoryContent(
                     icon = R.drawable.ic_alternate_email,
                     label = "Mention a friend",
                     selected = mentionActive,
-                    onClick = onInsertAt,
+                    onClick = {
+                        text.insertAt()
+                        runCatching { focusRequester.requestFocus() }
+                    },
                 )
                 Spacer(Modifier.size(8.dp))
                 ToolCircleButton(
-                    icon = when (alignIndex) {
+                    icon = when (text.align) {
                         0 -> R.drawable.ic_format_align_left
                         2 -> R.drawable.ic_format_align_right
                         else -> R.drawable.ic_format_align_center
                     },
-                    label = when (alignIndex) {
+                    label = when (text.align) {
                         0 -> "Align left"
                         2 -> "Align right"
                         else -> "Align centre"
                     },
                     selected = false,
-                    onClick = onAlignCycle,
+                    onClick = { text.align = (text.align + 1) % 3 },
                 )
                 Spacer(Modifier.size(8.dp))
                 ToolCircleButton(
                     icon = R.drawable.ic_palette,
-                    label = if (stripVisible) "Hide colours" else "Show colours",
-                    selected = stripVisible,
-                    onClick = onPaletteToggle,
+                    label = if (text.stripVisible) "Hide colours" else "Show colours",
+                    selected = text.stripVisible,
+                    onClick = { text.stripVisible = !text.stripVisible },
                 )
                 Spacer(Modifier.size(8.dp))
-                FontCircleButton(fontIndex = fontIndex, onClick = onFontCycle)
+                FontCircleButton(fontIndex = text.font, onClick = { text.font = (text.font + 1) % StoryFontNames.size })
             }
         }
     }

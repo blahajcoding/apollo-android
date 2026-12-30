@@ -31,8 +31,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dev.blahaj.apollo.R
 import dev.blahaj.apollo.ScreenshotTest
@@ -98,15 +96,11 @@ class ComposeStoryScreenshotTest : ScreenshotTest() {
     @Test
     fun textStory() = shot("text_story") {
         UiEnv(repo = demoRepo()) {
-            TextStoryContent(
-                value = TextFieldValue("Late light over the harbour"),
-                onValueChange = {},
-                fontIndex = 0,
-                alignIndex = 1,
-                inkIndex = 0,
-                stripVisible = true,
-                mentionActive = false,
-                mentionMatches = emptyList(),
+            StoryTextEditor(
+                text = StoryTextState("Late light over the harbour"),
+                friends = emptyList(),
+                onClose = {},
+                onDone = {},
                 isDemo = true,
             )
         }
@@ -118,15 +112,11 @@ class ComposeStoryScreenshotTest : ScreenshotTest() {
         val friends = repo.state.value!!.friends.take(4)
         val text = "Met up with @"
         UiEnv(repo = repo) {
-            TextStoryContent(
-                value = TextFieldValue(text, TextRange(text.length)),
-                onValueChange = {},
-                fontIndex = 0,
-                alignIndex = 0,
-                inkIndex = 0,
-                stripVisible = true,
-                mentionActive = true,
-                mentionMatches = friends,
+            StoryTextEditor(
+                text = StoryTextState(text, align = 0),
+                friends = friends,
+                onClose = {},
+                onDone = {},
                 isDemo = true,
             )
         }
@@ -143,6 +133,29 @@ class ComposeStoryScreenshotTest : ScreenshotTest() {
                     isDemo = true,
                     previewBitmaps = mapOf(backgroundBitmapKey(path, 0, false) to bitmap),
                 ),
+            )
+        }
+    }
+
+    @Test
+    fun editorTyping() = shot("editor_typing") {
+        val (path, bitmap) = samplePhoto("typing", 0xFF1D4E6B.toInt(), 0xFF0E2433.toInt(), 0xFFF4D06F.toInt())
+        val draft = editorDraft(path)
+        UiEnv(repo = demoRepo()) {
+            PhotoEditorContent(
+                state = EditorState(
+                    draft = draft,
+                    previewBitmaps = mapOf(backgroundBitmapKey(path, 0, false) to bitmap),
+                    typing = true,
+                    typingLayerId = draft.layers.firstOrNull { it.kind == LAYER_TEXT }?.id,
+                ),
+            )
+            StoryTextEditor(
+                text = StoryTextState("Sunset club", font = 1, align = 0, ink = 4),
+                friends = emptyList(),
+                onClose = {},
+                onDone = {},
+                onPhoto = true,
             )
         }
     }

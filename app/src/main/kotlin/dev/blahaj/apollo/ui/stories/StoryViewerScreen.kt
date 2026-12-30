@@ -5,7 +5,6 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.view.accessibility.AccessibilityManager
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -119,7 +118,6 @@ internal fun StoryViewerScreenInternal(
     val isOwn = meId != null && currentAuthorId == meId
     val canMessage = author?.canMessage != false
 
-    BackHandler { nav.back() }
 
     if (appState == null) {
         Box(

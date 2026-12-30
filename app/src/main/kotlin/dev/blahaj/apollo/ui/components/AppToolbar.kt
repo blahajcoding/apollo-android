@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -247,30 +246,13 @@ private fun YouTab(
         contentAlignment = Alignment.Center,
     ) {
         if (me != null) {
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .border(2.dp, scheme.onSurface, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Avatar(
-                        userId = me.id,
-                        name = me.name,
-                        size = 28.dp,
-                        revision = me.revision,
-                        modifier = Modifier.clearAndSetSemantics { },
-                    )
-                }
-            } else {
-                Avatar(
-                    userId = me.id,
-                    name = me.name,
-                    size = 28.dp,
-                    revision = me.revision,
-                    modifier = Modifier.clearAndSetSemantics { },
-                )
-            }
+            Avatar(
+                userId = me.id,
+                name = me.name,
+                size = 28.dp,
+                revision = me.revision,
+                modifier = Modifier.clearAndSetSemantics { },
+            )
         } else {
             Icon(
                 painter = painterResource(R.drawable.ic_person),

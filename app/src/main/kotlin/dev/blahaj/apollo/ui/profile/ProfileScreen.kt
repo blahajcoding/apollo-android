@@ -77,7 +77,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.luminance
+import coil3.Image
 import coil3.compose.AsyncImage
+import dev.blahaj.apollo.ui.nav.LocalPageOnTop
+import dev.blahaj.apollo.ui.theme.PhotoTone
+import dev.blahaj.apollo.ui.theme.SystemBarIcons
+import dev.blahaj.apollo.ui.theme.whiteIconsOver
+import dev.blahaj.apollo.data.profileShareText
 import dev.blahaj.apollo.R
 import dev.blahaj.apollo.client.AppState
 import dev.blahaj.apollo.client.ProfileDetailResponse
@@ -319,7 +327,7 @@ private fun shareProfile(context: Context, profile: UserProfile?) {
     if (profile == null) return
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, "I'm @${profile.username} on Apollo Social")
+        putExtra(Intent.EXTRA_TEXT, profileShareText(profile))
     }
     context.startActivity(Intent.createChooser(intent, "Share profile").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
@@ -611,6 +619,8 @@ private fun ProfileHeader(
     var menuOpen by remember { mutableStateOf(false) }
     var friendsMenuOpen by remember { mutableStateOf(false) }
     var showRemove by remember { mutableStateOf(false) }
+    var photo by remember(model) { mutableStateOf<Image?>(null) }
+    val tone by produceState<PhotoTone?>(null, photo) { value = photo?.let { PhotoTone.of(it) } }
 
     if (showRemove) {
         ConfirmDialog(
@@ -632,6 +642,12 @@ private fun ProfileHeader(
             .clipToBounds(),
     ) {
         val headerHeight = if (model != null) maxWidth * 1.05f else 280.dp
+        // Black or white status bar icons, whichever reads better on the part of the photo behind them right now.
+        val headerPx = with(density) { headerHeight.toPx() }
+        val statusBarPx = WindowInsets.statusBars.getTop(density).toFloat()
+        if (LocalPageOnTop.current && parallax < headerPx - statusBarPx) {
+            SystemBarIcons(whiteStatus = whiteStatusIconsOverHeader(tone, scheme.secondaryContainer, scheme.surface, parallax, statusBarPx, headerPx))
+        }
         val bottomScrimHeight = if (hasPhoto) {
             contentHeight + 16.dp + ProfileBottomScrim.FADE_ABOVE_CONTENT
         } else {
@@ -667,6 +683,7 @@ private fun ProfileHeader(
                     model = model,
                     contentDescription = "${profile.name}'s profile photo",
                     contentScale = ContentScale.Crop,
+                    onSuccess = { photo = it.result.image },
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -676,23 +693,6 @@ private fun ProfileHeader(
                         },
                 )
             }
-            // Keeps status bar icons readable over any photo; surface matches their light or dark style.
-            val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            val scrimHeight = statusBar + ProfileTopScrim.FADE_BELOW_STATUS_BAR
-            val barStop = if (scrimHeight > 0.dp) (statusBar / scrimHeight).coerceIn(0f, 1f) else 1f
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(scrimHeight)
-                    .background(
-                        Brush.verticalGradient(
-                            0f to scheme.surface.copy(alpha = ProfileTopScrim.ALPHA_TOP),
-                            barStop to scheme.surface.copy(alpha = ProfileTopScrim.ALPHA_BAR_BOTTOM),
-                            1f to Color.Transparent,
-                        ),
-                    ),
-            )
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -718,7 +718,7 @@ private fun ProfileHeader(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (!self) {
+                if (!state.isTab) {
                     MediaIconButton(R.drawable.ic_arrow_back, "Back", onBack)
                 }
                 if (state.isDemo) DemoChip(Modifier.padding(start = 8.dp), media = true)
@@ -933,11 +933,24 @@ private fun bioWithLinks(
 internal fun profileBottomPadding(isTab: Boolean, navigationBarInset: Dp): Dp =
     (if (isTab) Space.toolbarClearance else 32.dp) + navigationBarInset
 
-/** Top scrim over the profile photo: holds enough alpha across the status bar for the clock to stay at 4.5:1 on any photo. */
-internal object ProfileTopScrim {
-    const val ALPHA_TOP = 0.92f
-    const val ALPHA_BAR_BOTTOM = 0.72f
-    val FADE_BELOW_STATUS_BAR = 16.dp
+/**
+ * Whether the status bar needs white icons over the profile header once it is scrolled by [scrolled] pixels.
+ * The photo moves up at half speed and is drawn 1.12 times its frame, which decides what part of it is behind the status bar.
+ */
+internal fun whiteStatusIconsOverHeader(
+    photo: PhotoTone?,
+    placeholder: Color,
+    surface: Color,
+    scrolled: Float,
+    statusBar: Float,
+    header: Float,
+): Boolean {
+    if (photo == null) return whiteIconsOver(placeholder)
+    fun photoY(y: Float) = ((y + scrolled * 0.5f) / header - 0.5f) / 1.12f + 0.5f
+    val brightness = photo.luminance(photoY(0f), photoY(statusBar))
+    // The bottom of the header fades into the page.
+    val faded = ((scrolled + statusBar / 2f) / header * 2f - 1f).coerceIn(0f, 1f)
+    return whiteIconsOver(brightness * (1f - faded) + surface.luminance() * faded)
 }
 
 /** Bottom scrim over the profile photo: holds enough alpha behind the name for 4.5:1 on white and black photos. */

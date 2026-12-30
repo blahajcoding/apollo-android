@@ -188,3 +188,6 @@ fun PollCard(
 
 @Composable
 fun StoryInkColor(ink: Int): Color = StoryInks.getOrElse(ink.coerceIn(StoryInks.indices)) { StoryInks.first() }.second
+
+/** Plate behind story text: dark, or light under black text so it stays readable. */
+fun textPlateColor(ink: Int): Color = if (ink == 1) Color.White.copy(alpha = 0.8f) else MediaColors.textPlate

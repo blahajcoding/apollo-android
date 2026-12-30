@@ -2,7 +2,6 @@ package dev.blahaj.apollo.ui.events
 
 import android.graphics.Bitmap
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -79,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.blahaj.apollo.R
+import dev.blahaj.apollo.ui.nav.PageBackHandler
 import dev.blahaj.apollo.client.CreateEventOptions
 import dev.blahaj.apollo.client.UserProfile
 import dev.blahaj.apollo.data.Photos
@@ -356,7 +356,7 @@ fun NewEventContent(
         if (dirty) showDiscard = true else onBack()
     }
 
-    BackHandler(enabled = dirty && !showDatePicker && !showTimePicker && !showLocationSheet && !showInviteSheet && !showDiscard) {
+    PageBackHandler(enabled = dirty && !showDatePicker && !showTimePicker && !showLocationSheet && !showInviteSheet && !showDiscard) {
         showDiscard = true
     }
 

@@ -68,7 +68,6 @@ import dev.blahaj.apollo.ui.components.ApolloSheet
 import dev.blahaj.apollo.ui.components.Avatar
 import dev.blahaj.apollo.ui.components.CenterLoading
 import dev.blahaj.apollo.ui.components.ConfirmDialog
-import dev.blahaj.apollo.ui.components.ConnectedChoice
 import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.EmptyState
 import dev.blahaj.apollo.ui.components.EventCover
@@ -77,12 +76,11 @@ import dev.blahaj.apollo.ui.components.OfflineBanner
 import dev.blahaj.apollo.ui.components.SectionHeader
 import dev.blahaj.apollo.ui.components.SegIcon
 import dev.blahaj.apollo.ui.components.SegItem
-import dev.blahaj.apollo.ui.components.Choice
 import dev.blahaj.apollo.ui.nav.Route
-import dev.blahaj.apollo.ui.nav.apolloSharedBounds
 import dev.blahaj.apollo.ui.theme.MediaColors
 import dev.blahaj.apollo.ui.theme.Space
-import dev.blahaj.apollo.ui.theme.WhiteSystemBarIcons
+import dev.blahaj.apollo.ui.nav.LocalPageOnTop
+import dev.blahaj.apollo.ui.theme.SystemBarIcons
 import kotlinx.coroutines.launch
 
 data class EventDetailUiState(
@@ -266,6 +264,7 @@ fun EventDetailContent(
     val scheme = MaterialTheme.colorScheme
     var menuOpen by remember { mutableStateOf(false) }
     var inviteOpen by remember { mutableStateOf(false) }
+    var changeRsvpOpen by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val density = androidx.compose.ui.platform.LocalDensity.current
     val heroHeightPx = with(density) { 420.dp.toPx() }
@@ -277,7 +276,7 @@ fun EventDetailContent(
                 listState.firstVisibleItemScrollOffset < heroHeightPx - statusBarPx
         }
     }
-    if (headerCoversStatusBar) WhiteSystemBarIcons()
+    if (headerCoversStatusBar && LocalPageOnTop.current) SystemBarIcons(whiteStatus = true)
 
     Box(modifier = Modifier.fillMaxSize().background(scheme.surface)) {
         val event = state.event
@@ -321,8 +320,7 @@ fun EventDetailContent(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(420.dp)
-                                .apolloSharedBounds("event-${event.id}"),
+                                .height(420.dp),
                         ) {
                             EventCover(event = event, modifier = Modifier.matchParentSize())
                             Box(
@@ -458,15 +456,15 @@ fun EventDetailContent(
                         }
                     }
                     item {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            shape = RoundedCornerShape(28.dp),
-                            color = scheme.surfaceContainerHigh,
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                if (hosting) {
+                        if (hosting) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                shape = RoundedCornerShape(28.dp),
+                                color = scheme.surfaceContainerHigh,
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
                                     Text("You're hosting", style = MaterialTheme.typography.titleMediumEmphasized)
                                     Spacer(Modifier.height(12.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -476,16 +474,17 @@ fun EventDetailContent(
                                             Text("Cancel event", color = scheme.error)
                                         }
                                     }
-                                } else {
-                                    ConnectedChoice(
-                                        options = listOf(Choice("Going"), Choice("Not going")),
-                                        selected = rsvpSelectedIndex(goingStatus),
-                                        onSelect = { index ->
-                                            rsvpRequestFor(goingStatus, index)?.let(onRsvp)
-                                        },
-                                    )
                                 }
                             }
+                        } else {
+                            RsvpButton(
+                                going = goingStatus == true,
+                                onGoing = { onRsvp(true) },
+                                onChange = { changeRsvpOpen = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                            )
                         }
                     }
                     if (guests.isNotEmpty()) {
@@ -538,6 +537,20 @@ fun EventDetailContent(
         }
     }
 
+    if (changeRsvpOpen) {
+        ConfirmDialog(
+            title = "Change your RSVP?",
+            confirm = "Cancel RSVP",
+            dismiss = "Not now",
+            destructive = true,
+            onConfirm = {
+                changeRsvpOpen = false
+                onRsvp(false)
+            },
+            onDismiss = { changeRsvpOpen = false },
+        )
+    }
+
     if (inviteOpen && state.event != null) {
         FriendPickerSheet(
             title = "Invite people",
@@ -548,5 +561,31 @@ fun EventDetailContent(
                 onInvite(ids)
             },
         )
+    }
+}
+
+/** The one thing to do on someone else's event: say you're going. Once you are, it steps back and offers a way out. */
+@Composable
+private fun RsvpButton(going: Boolean, onGoing: () -> Unit, onChange: () -> Unit, modifier: Modifier = Modifier) {
+    val shapes = ButtonDefaults.shapesFor(ButtonDefaults.MediumContainerHeight)
+    if (going) {
+        FilledTonalButton(
+            onClick = onChange,
+            shapes = shapes,
+            contentPadding = PaddingValues(horizontal = 24.dp),
+            modifier = modifier.height(ButtonDefaults.MediumContainerHeight),
+        ) {
+            Icon(painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(ButtonDefaults.MediumIconSize))
+            Spacer(Modifier.width(ButtonDefaults.MediumIconSpacing))
+            Text("Going", style = MaterialTheme.typography.titleMediumEmphasized)
+            Spacer(Modifier.weight(1f))
+            Text("Change RSVP", style = MaterialTheme.typography.labelLarge)
+        }
+    } else {
+        Button(
+            onClick = onGoing,
+            shapes = shapes,
+            modifier = modifier.height(ButtonDefaults.MediumContainerHeight),
+        ) { Text("I'm going", style = MaterialTheme.typography.titleMediumEmphasized) }
     }
 }

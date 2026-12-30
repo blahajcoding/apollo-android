@@ -35,7 +35,6 @@ core-ktx = { module = "androidx.core:core-ktx", version.ref = "core" }
 lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 nav3-runtime = { module = "androidx.navigation3:navigation3-runtime", version.ref = "nav3" }
-nav3-ui = { module = "androidx.navigation3:navigation3-ui", version.ref = "nav3" }
 browser = { module = "androidx.browser:browser", version.ref = "browser" }
 camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camera" }
 camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camera" }

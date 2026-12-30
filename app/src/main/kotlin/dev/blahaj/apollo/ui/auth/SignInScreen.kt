@@ -89,7 +89,6 @@ import dev.blahaj.apollo.client.GoogleAuth
 import dev.blahaj.apollo.data.AppGraph
 import dev.blahaj.apollo.ui.components.ButtonLoading
 import dev.blahaj.apollo.ui.components.LabeledField
-import dev.blahaj.apollo.ui.nav.apolloSharedBounds
 import dev.blahaj.apollo.ui.theme.WordmarkStyle
 
 @Composable
@@ -448,7 +447,6 @@ private fun Wordmark() {
             modifier = Modifier
                 .align(Alignment.Center)
                 .graphicsLayer { this.alpha = alpha.value }
-                .apolloSharedBounds("wordmark")
                 .semantics { heading() },
         )
     }

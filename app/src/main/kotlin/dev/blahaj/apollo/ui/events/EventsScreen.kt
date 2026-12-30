@@ -76,7 +76,6 @@ import dev.blahaj.apollo.ui.components.EventCover
 import dev.blahaj.apollo.ui.components.OfflineBanner
 import dev.blahaj.apollo.ui.components.SectionHeader
 import dev.blahaj.apollo.ui.nav.Route
-import dev.blahaj.apollo.ui.nav.apolloSharedBounds
 import dev.blahaj.apollo.ui.theme.MediaColors
 import dev.blahaj.apollo.ui.theme.Space
 import kotlinx.coroutines.launch
@@ -247,7 +246,6 @@ fun EventsContent(
                                 event = event,
                                 meId = state.meId,
                                 wide = fontScale >= 2f,
-                                modifier = Modifier.apolloSharedBounds("event-${event.id}"),
                                 onClick = { onEvent(event.id) },
                             )
                         }
@@ -264,7 +262,6 @@ fun EventsContent(
                                 event = event,
                                 meId = state.meId,
                                 wide = fontScale >= 2f,
-                                modifier = Modifier.apolloSharedBounds("event-${event.id}"),
                                 onClick = { onEvent(event.id) },
                             )
                         }

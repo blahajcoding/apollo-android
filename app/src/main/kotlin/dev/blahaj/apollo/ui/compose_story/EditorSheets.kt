@@ -520,32 +520,6 @@ fun ScreenshotLayoutSheetContent(
 }
 
 @Composable
-fun TextLayerSheetContent(
-    initialText: String,
-    onConfirm: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var text by remember(initialText) { mutableStateOf(initialText) }
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        LabeledField(
-            label = "Text",
-            value = text,
-            onValueChange = { if (it.length <= 120) text = it },
-            placeholder = "Add text",
-            singleLine = false,
-            counter = "${text.length}/120",
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Button(
-            onClick = { onConfirm(text.trim()) },
-            enabled = text.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-            shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(28.dp)),
-        ) { Text("Done") }
-    }
-}
-
-@Composable
 fun MentionSheetContent(
     friends: List<dev.blahaj.apollo.client.UserProfile>,
     onSelect: (dev.blahaj.apollo.client.UserProfile) -> Unit,

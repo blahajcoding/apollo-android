@@ -98,7 +98,7 @@ import dev.blahaj.apollo.ui.components.SkeletonRows
 import dev.blahaj.apollo.ui.components.StoryRingTile
 import dev.blahaj.apollo.ui.components.UnsupportedIcon
 import dev.blahaj.apollo.ui.nav.Route
-import dev.blahaj.apollo.ui.nav.apolloSharedBounds
+import dev.blahaj.apollo.ui.nav.zoomOrigin
 import dev.blahaj.apollo.ui.notes.NoteComposerController
 import dev.blahaj.apollo.ui.notes.NoteNewSheet
 import dev.blahaj.apollo.ui.notes.NoteViewSheet
@@ -321,7 +321,6 @@ fun HomeContent(
                             style = WordmarkStyle,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.apolloSharedBounds("wordmark"),
                         )
                         if (isDemo) {
                             DemoChip(modifier = Modifier.padding(start = 8.dp))
@@ -467,7 +466,7 @@ fun HomeContent(
                                                     },
                                                     onAdd = onAddStory,
                                                     modifier = if (tile.story != null) {
-                                                        Modifier.apolloSharedBounds("story-${tile.owner.id}")
+                                                        Modifier.zoomOrigin("story-${tile.owner.id}")
                                                     } else {
                                                         Modifier
                                                     },

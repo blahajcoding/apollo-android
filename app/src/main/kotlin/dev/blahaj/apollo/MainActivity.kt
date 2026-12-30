@@ -8,12 +8,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import dev.blahaj.apollo.client.GoogleAuth
+import dev.blahaj.apollo.data.profileLinkUserId
 import dev.blahaj.apollo.ui.nav.AppRoot
 import java.security.MessageDigest
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
     private val redirectUrls = MutableStateFlow<String?>(null)
+
+    /** The person in an opened profile link, kept until someone is signed in to look at it. */
+    private val profileLinks = MutableStateFlow<String?>(null)
     private var lastHandledRedirect: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -22,12 +26,17 @@ class MainActivity : ComponentActivity() {
         lastHandledRedirect = savedInstanceState?.getString(KEY_LAST_REDIRECT)
         val graph = (application as ApolloApp).graph
         offerRedirect(intent)
+        // After a restart, Android hands over the same link again; it was already opened.
+        if (savedInstanceState == null) offerProfileLink(intent)
         setContent {
             val redirect by redirectUrls.collectAsState()
+            val profileLink by profileLinks.collectAsState()
             AppRoot(
                 graph = graph,
                 redirectUrl = redirect,
                 onRedirectConsumed = { redirectUrls.value = null },
+                profileLink = profileLink,
+                onProfileLinkConsumed = { profileLinks.value = null },
             )
         }
     }
@@ -36,6 +45,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         offerRedirect(intent)
+        offerProfileLink(intent)
     }
 
     override fun onStart() {
@@ -63,6 +73,13 @@ class MainActivity : ComponentActivity() {
         if (fingerprint == lastHandledRedirect) return
         lastHandledRedirect = fingerprint
         redirectUrls.value = url
+    }
+
+    private fun offerProfileLink(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        // Reopened from Recents: the link was already followed.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        profileLinkUserId(intent.dataString)?.let { profileLinks.value = it }
     }
 
     private companion object {

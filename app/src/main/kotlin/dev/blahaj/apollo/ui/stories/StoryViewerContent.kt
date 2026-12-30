@@ -83,7 +83,6 @@ import dev.blahaj.apollo.ui.components.Avatar
 import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.NameWithBadge
 import dev.blahaj.apollo.ui.theme.EmberStops
-import dev.blahaj.apollo.ui.nav.apolloSharedBounds
 import dev.blahaj.apollo.ui.theme.MediaColors
 import dev.blahaj.apollo.ui.theme.emberBrush
 
@@ -219,7 +218,6 @@ fun StoryViewerContent(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .apolloSharedBounds("story-${group.authorId}")
             .background(Color.Black)
             .graphicsLayer {
                 translationY = dragY

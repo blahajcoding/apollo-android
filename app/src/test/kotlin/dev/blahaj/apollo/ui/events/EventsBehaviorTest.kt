@@ -1,7 +1,5 @@
 package dev.blahaj.apollo.ui.events
 
-import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -54,15 +52,20 @@ class EventsBehaviorTest : ScreenshotTest() {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("Going").assertIsOn()
-        compose.onNodeWithText("Not going").assertIsOff()
-        compose.onNodeWithText("Not going").performClick()
+        compose.onNodeWithText("Going").performClick()
+        compose.onNodeWithText("Change your RSVP?").assertExists()
+        assertEquals("asks before withdrawing", emptyList<Boolean>(), calls)
+        compose.onNodeWithText("Not now").performClick()
+        compose.onNodeWithText("Change your RSVP?").assertDoesNotExist()
+        assertEquals(emptyList<Boolean>(), calls)
+        compose.onNodeWithText("Going").performClick()
+        compose.onNodeWithText("Cancel RSVP").performClick()
         compose.waitForIdle()
         assertEquals(listOf(false), calls)
     }
 
     @Test
-    fun undecidedUserSeesNeitherSelectedAndCanPickGoing() {
+    fun undecidedUserCanSayTheyreGoing() {
         val event = stateStyleEvent(going = 2, attendees = listOf("u-host"))
         val calls = mutableListOf<Boolean>()
         compose.setContent {
@@ -77,9 +80,8 @@ class EventsBehaviorTest : ScreenshotTest() {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("Going").assertIsOff()
-        compose.onNodeWithText("Not going").assertIsOff()
-        compose.onNodeWithText("Going").performClick()
+        compose.onNodeWithText("Change RSVP").assertDoesNotExist()
+        compose.onNodeWithText("I'm going").performClick()
         compose.waitForIdle()
         assertEquals(listOf(true), calls)
     }
@@ -180,7 +182,8 @@ class EventsBehaviorTest : ScreenshotTest() {
             SnackbarHolder.snackbar = snack.snackbar
         }
         compose.waitForIdle()
-        compose.onNodeWithText("Not going").performClick()
+        compose.onNodeWithText("Going").performClick()
+        compose.onNodeWithText("Cancel RSVP").performClick()
         compose.waitUntil(5000) { SnackbarHolder.host?.currentSnackbarData?.visuals?.message == "Fail 1" }
         assertEquals("Retry", SnackbarHolder.host?.currentSnackbarData?.visuals?.actionLabel)
         compose.runOnIdle { SnackbarHolder.host?.currentSnackbarData?.performAction() }

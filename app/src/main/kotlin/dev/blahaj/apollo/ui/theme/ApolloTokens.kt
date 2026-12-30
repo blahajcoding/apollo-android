@@ -28,7 +28,7 @@ import dev.blahaj.apollo.R
 
 /** Order and names match the Customize screen (IMG_0151/0152). Dynamic is the Android extra, listed last. */
 enum class ApolloAccent(val label: String, val swatch: Color) {
-    Default("Default", Color(0xFFEA6F3A)), // draw as a diagonal split: DefaultSwatchLight / DefaultSwatchDark
+    Default("Apollo", Color(0xFFEA6F3A)), // draw as a diagonal split: DefaultSwatchLight / DefaultSwatchDark
     EmergencyOrange("Emergency Orange", Color(0xFFEA6F3A)),
     SolarYellow("Solar Yellow", Color(0xFFF8D34C)),
     CherryRed("Cherry Red", Color(0xFFEB4B51)),
@@ -82,7 +82,9 @@ val ExtendedLight = ApolloExtendedColors(
 object MediaColors {
     val scrimTop = Color(0x99000000) // gradient start, fades to transparent over 160.dp
     val scrimBottom = Color(0xCC000000) // gradient end, fades from transparent over 240.dp
-    val control = Color(0xA6181817) // 65% surface: icon buttons, pills, chips
+    val control = Color(0xCC181817) // 80% surface, so a busy photo doesn't show through: icon buttons, pills, chips
+    val segmentSelected = Color(0x3DFFFFFF) // chosen part of a pill
+    val danger = Color(0xFFD93A3F) // drop here to delete
     val controlSelected = Color(0xFFFFFFFF)
     val onControl = Color(0xFFFFFFFF)
     val onControlSelected = Color(0xFF181817)

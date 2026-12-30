@@ -29,6 +29,13 @@
                 <!-- No host in this redirect, so Android ignores a path here. MainActivity checks it. -->
                 <data android:scheme="com.googleusercontent.apps.1068194228517-g7qk7nnfs00cnlccts1va4rjhmn50h7c" />
             </intent-filter>
+            <!-- Apollo's own links, such as friends://profile/<user id>. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="friends" android:host="profile" />
+            </intent-filter>
         </activity>
     </application>
 </manifest>

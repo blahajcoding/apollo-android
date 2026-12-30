@@ -75,23 +75,6 @@ fun eventStatus(event: MeetupEvent, meId: String?): EventStatus? = when {
 fun rsvpStatus(event: MeetupEvent, meId: String?, pending: Boolean? = null): Boolean? =
     pending ?: event.goingStatus(meId)
 
-/** 0 = Going, 1 = Not going, -1 = neither (undecided). */
-fun rsvpSelectedIndex(status: Boolean?): Int = when (status) {
-    true -> 0
-    false -> 1
-    null -> -1
-}
-
-/** The RSVP to send when a connected-choice button is tapped; null means no change. */
-fun rsvpRequestFor(status: Boolean?, index: Int): Boolean? {
-    val want = when (index) {
-        0 -> true
-        1 -> false
-        else -> return null
-    }
-    return if (want == status) null else want
-}
-
 /** Inviting keeps the host's own attendance even when /state only gives the attendee count. */
 fun inviteGoing(event: MeetupEvent, meId: String?): Boolean =
     // A host is on the list from the start, so one who is missing from a real list has withdrawn.
@@ -306,5 +289,5 @@ fun resolveGuests(
             else -> ref.profile ?: friends.firstOrNull { it.id == ref.id }
         }
         Guest(ref.id, profile, isHost = ref.id == hostId)
-    }
+    }.sortedByDescending { it.isHost } // host first, the rest stay in order
 }

@@ -20,7 +20,7 @@ class SettingsLogicTest {
         val accents = ApolloAccent.entries
         assertEquals(
             listOf(
-                "Default",
+                "Apollo",
                 "Emergency Orange",
                 "Solar Yellow",
                 "Cherry Red",

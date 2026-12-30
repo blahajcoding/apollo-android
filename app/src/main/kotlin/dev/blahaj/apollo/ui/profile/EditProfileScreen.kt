@@ -2,7 +2,6 @@ package dev.blahaj.apollo.ui.profile
 
 import android.graphics.Bitmap
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -70,6 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.blahaj.apollo.R
+import dev.blahaj.apollo.ui.nav.PageBackHandler
 import dev.blahaj.apollo.client.ProfileDetailResponse
 import dev.blahaj.apollo.client.Story
 import dev.blahaj.apollo.data.Photos
@@ -380,7 +380,7 @@ fun EditProfileContent(
     val birthdayMessage = state.birthdayServerError
         ?: if (attempted || form.birthday == null) birthdayError(form.birthday) else null
 
-    BackHandler(enabled = changed && !showDatePicker && !showPins && !showDiscard) {
+    PageBackHandler(enabled = changed && !showDatePicker && !showPins && !showDiscard) {
         showDiscard = true
     }
 

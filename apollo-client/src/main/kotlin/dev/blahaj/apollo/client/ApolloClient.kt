@@ -350,7 +350,8 @@ class ApolloClient(
             put("public", options.isPublic ?: false)
             put("clientID", options.clientID ?: UUID.randomUUID().toString())
             options.photo?.let { put("photo", it) }
-            options.text?.let { put("text", it) }
+            // Required even when there are no words: without it Apollo answers "Check text.".
+            put("text", options.text.orEmpty())
             options.overlayText?.let { put("overlayText", it) }
             options.notifyTags?.let {
                 put("notifyTags", kotlinx.serialization.json.buildJsonArray { for (tag in it) add(tag) })

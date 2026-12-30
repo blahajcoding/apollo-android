@@ -189,9 +189,6 @@ class EventsLogicTest {
         assertEquals(true, goingEvent.goingStatus("u-me"))
         assertTrue(isGoing(goingEvent, "u-me"))
         assertEquals(EventStatus.Going, eventStatus(goingEvent, "u-me"))
-        assertEquals(0, rsvpSelectedIndex(rsvpStatus(goingEvent, "u-me")))
-        assertEquals(false, rsvpRequestFor(rsvpStatus(goingEvent, "u-me"), 1))
-        assertNull(rsvpRequestFor(rsvpStatus(goingEvent, "u-me"), 0))
 
         // Host inviting a friend keeps their own attendance even when going.me is null.
         val hostEvent = stateStyleEvent(going = 3, host = "u-host", attendees = listOf("u-host", "u-me"))
@@ -200,12 +197,8 @@ class EventsLogicTest {
         assertNull(rsvpStatus(hostNotListed, "u-host"))
         assertEquals(true, inviteGoing(hostNotListed, "u-host"))
 
-        // Undecided user: neither button selected; either choice sends a value.
         val undecided = stateStyleEvent(going = 2, attendees = listOf("u-host"))
         assertNull(rsvpStatus(undecided, "u-me"))
-        assertEquals(-1, rsvpSelectedIndex(rsvpStatus(undecided, "u-me")))
-        assertEquals(true, rsvpRequestFor(rsvpStatus(undecided, "u-me"), 0))
-        assertEquals(false, rsvpRequestFor(rsvpStatus(undecided, "u-me"), 1))
     }
 
     private class EventCreateRecorder(

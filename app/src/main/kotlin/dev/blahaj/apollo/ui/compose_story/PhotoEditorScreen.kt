@@ -2,7 +2,6 @@ package dev.blahaj.apollo.ui.compose_story
 
 import android.content.Context
 import android.graphics.BitmapFactory
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -55,7 +54,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalFloatingToolbar
 import androidx.compose.material3.toShape
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -104,6 +107,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import dev.blahaj.apollo.R
+import dev.blahaj.apollo.ui.nav.PageBackHandler
 import dev.blahaj.apollo.data.Photos
 import dev.blahaj.apollo.data.userMessage
 import dev.blahaj.apollo.ui.LocalNavigator
@@ -112,11 +116,10 @@ import dev.blahaj.apollo.ui.LocalSnackbar
 import dev.blahaj.apollo.ui.LocalUnsupported
 import dev.blahaj.apollo.ui.components.ApolloSheet
 import dev.blahaj.apollo.ui.components.ButtonLoading
-import dev.blahaj.apollo.ui.components.Choice
 import dev.blahaj.apollo.ui.components.ConfirmDialog
-import dev.blahaj.apollo.ui.components.ConnectedChoice
 import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.MediaIconButton
+import dev.blahaj.apollo.ui.components.SwipeAway
 import dev.blahaj.apollo.ui.nav.Route
 import dev.blahaj.apollo.ui.nav.Tab
 import dev.blahaj.apollo.ui.theme.LayoutBackgrounds
@@ -142,6 +145,9 @@ data class EditorState(
     val isDemo: Boolean = false,
     val previewBitmaps: Map<String, ImageBitmap> = emptyMap(),
     val compact: Boolean = false,
+    /** Text is being typed over the story, so the tools and the layer it came from are hidden. */
+    val typing: Boolean = false,
+    val typingLayerId: String? = null,
 )
 
 class EditorCallbacks(
@@ -157,8 +163,10 @@ class EditorCallbacks(
     val onOpenMore: () -> Unit = {},
     val onUndo: () -> Unit = {},
     val onPost: () -> Unit = {},
+    val onDismissError: () -> Unit = {},
     val onAudienceChange: (Boolean) -> Unit = {},
     val onSelect: (String?) -> Unit = {},
+    val onTapText: (String) -> Unit = {},
     val onTransformStart: () -> Unit = {},
     val onTransformLayer: (String, Double, Double, Double, Double) -> Unit = { _, _, _, _, _ -> },
     val onTransformPoll: (Double, Double, Double, Double) -> Unit = { _, _, _, _ -> },
@@ -201,9 +209,7 @@ fun PhotoEditorScreen(draftId: String) {
     var layoutEdit by remember { mutableStateOf<DraftLayout?>(null) }
     var showMusicSheet by remember { mutableStateOf(false) }
     var showMentionSheet by remember { mutableStateOf(false) }
-    var showTextSheet by remember { mutableStateOf(false) }
-    var editingTextLayerId by remember { mutableStateOf<String?>(null) }
-    var textSheetInitial by remember { mutableStateOf("") }
+    var typing by remember(draftId) { mutableStateOf<StoryTextState?>(null) }
 
     val bgPath = draft?.backgroundImagePath
     val bgRotation = draft?.backgroundExifRotation ?: 0
@@ -338,9 +344,7 @@ fun PhotoEditorScreen(draftId: String) {
         }
         val layer = current.layers.firstOrNull { it.id == id } ?: return
         if (layer.kind == LAYER_TEXT) {
-            editingTextLayerId = id
-            textSheetInitial = layer.text.orEmpty()
-            showTextSheet = true
+            typing = StoryTextState(layer.text.orEmpty(), layer.font, layer.align, layer.ink, layer.id)
         }
     }
 
@@ -409,7 +413,7 @@ fun PhotoEditorScreen(draftId: String) {
         return
     }
 
-    BackHandler { showDiscard = true }
+    PageBackHandler { showDiscard = true }
 
     Box(modifier = Modifier.fillMaxSize()) {
         PhotoEditorContent(
@@ -423,6 +427,8 @@ fun PhotoEditorScreen(draftId: String) {
                 isDemo = repo.isDemo,
                 previewBitmaps = previewBitmaps,
                 compact = compact,
+                typing = typing != null,
+                typingLayerId = typing?.layerId,
             ),
             callbacks = EditorCallbacks(
                 onBack = { showDiscard = true },
@@ -434,9 +440,7 @@ fun PhotoEditorScreen(draftId: String) {
                     )
                 },
                 onAddText = {
-                    editingTextLayerId = null
-                    textSheetInitial = ""
-                    showTextSheet = true
+                    typing = StoryTextState()
                 },
                 onAddPhoto = {
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -476,11 +480,16 @@ fun PhotoEditorScreen(draftId: String) {
                     store.save(previous)
                 },
                 onPost = { doPost() },
+                onDismissError = { postError = null },
                 onAudienceChange = { isPublic ->
                     updateDraft(false) { it.copy(isPublic = isPublic) }
                     audience.lastPublic = isPublic
                 },
                 onSelect = { selectedId = it },
+                onTapText = { id ->
+                    selectedId = id
+                    editSelected()
+                },
                 onTransformStart = {
                     val current = draft
                     if (current != null) undoStack = (undoStack + current).takeLast(30)
@@ -687,42 +696,25 @@ fun PhotoEditorScreen(draftId: String) {
             }
         }
 
-        if (showTextSheet) {
-            ApolloSheet(
-                title = if (editingTextLayerId != null) "Edit text" else "Add text",
-                onDismiss = {
-                    showTextSheet = false
-                    editingTextLayerId = null
-                },
-            ) {
-                TextLayerSheetContent(
-                    initialText = textSheetInitial,
-                    onConfirm = { value ->
-                        val editing = editingTextLayerId
-                        if (editing != null) {
-                            updateDraft(true) { current ->
-                                current.copy(
-                                    layers = current.layers.map { layer ->
-                                        if (layer.id == editing) layer.copy(text = value) else layer
-                                    },
-                                )
-                            }
-                        } else {
-                            val layer = StoryLayer(
-                                id = "text-${store.newId().take(8)}",
-                                kind = LAYER_TEXT,
-                                text = value,
-                                x = 0.5,
-                                y = 0.5,
-                                scale = 1.0,
-                                rotation = 0.0,
-                            )
-                            updateDraft(true) { it.copy(layers = it.layers + layer) }
-                            selectedId = layer.id
-                        }
-                        showTextSheet = false
-                        editingTextLayerId = null
-                    },
+        typing?.let { text ->
+            fun finish() {
+                val current = draft
+                val next = current?.withText(text) { "text-${store.newId().take(8)}" }
+                if (next != null && next != current) {
+                    updateDraft(true) { next }
+                    selectedId = null
+                }
+                typing = null
+            }
+            // Going back keeps what was typed; the close button drops it.
+            PageBackHandler { finish() }
+            key(text) {
+                StoryTextEditor(
+                    text = text,
+                    friends = appState?.friends.orEmpty(),
+                    onClose = { typing = null },
+                    onDone = { finish() },
+                    onPhoto = true,
                 )
             }
         }
@@ -755,7 +747,6 @@ fun PhotoEditorContent(
 ) {
     val draft = state.draft
     val density = LocalDensity.current
-    val scheme = MaterialTheme.colorScheme
     var guideX by remember { mutableStateOf(false) }
     var guideY by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf(false) }
@@ -821,7 +812,7 @@ fun PhotoEditorContent(
                 )
             }
 
-            draft.layers.forEach { layer ->
+            draft.layers.filterNot { it.id == state.typingLayerId }.forEach { layer ->
                 EditorLayerItem(
                     layer = layer,
                     selected = state.selectedId == layer.id,
@@ -874,6 +865,8 @@ fun PhotoEditorContent(
             }
         }
 
+        if (state.typing) return@BoxWithConstraints
+
         if (deleteTarget) {
             Box(
                 modifier = Modifier
@@ -882,13 +875,13 @@ fun PhotoEditorContent(
                     .padding(bottom = 120.dp)
                     .size(72.dp)
                     .clip(CircleShape)
-                    .background(scheme.errorContainer),
+                    .background(MediaColors.danger),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_delete),
                     contentDescription = "Drop here to delete",
-                    tint = scheme.onErrorContainer,
+                    tint = Color.White,
                     modifier = Modifier.size(32.dp),
                 )
             }
@@ -899,7 +892,7 @@ fun PhotoEditorContent(
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = EDITOR_MARGIN, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -928,7 +921,7 @@ fun PhotoEditorContent(
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 24.dp),
+                .padding(end = EDITOR_MARGIN),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -939,6 +932,8 @@ fun PhotoEditorContent(
                     toolbarContentColor = Color.White,
                 ),
                 shape = RoundedCornerShape(50),
+                contentPadding = PaddingValues(0.dp),
+                modifier = Modifier.width(48.dp),
             ) {
                 RailButton(R.drawable.ic_text_fields, "Add text", !state.posting && !state.posted, callbacks.onAddText)
                 RailButton(R.drawable.ic_add_photo_alternate, "Add photo", !state.posting && !state.posted, callbacks.onAddPhoto)
@@ -962,28 +957,9 @@ fun PhotoEditorContent(
                     onClick = callbacks.onUndo,
                     enabled = !state.posting && !state.posted,
                 )
-            }
-        }
-
-        if ((selectedLayer != null || selectedPoll) && !state.posting && !state.posted) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 84.dp)
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(MediaColors.control),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val canEdit = selectedPoll || selectedLayer?.kind == LAYER_TEXT
-                if (canEdit) {
-                    PillAction(R.drawable.ic_edit, if (selectedPoll) "Edit poll" else "Edit text", callbacks.onEditSelected)
-                }
-                if (!selectedPoll) {
-                    PillAction(R.drawable.ic_arrow_upward, "Bring forward", callbacks.onBringForward)
-                }
-                PillAction(R.drawable.ic_delete, "Delete layer", callbacks.onDeleteSelected, tint = scheme.error)
+            } else {
+                // Keeps the tools where they are when Undo appears.
+                Spacer(Modifier.size(48.dp))
             }
         }
 
@@ -992,39 +968,60 @@ fun PhotoEditorContent(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(EDITOR_MARGIN),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            state.postError?.let { message ->
+            if ((selectedLayer != null || selectedPoll) && !state.posting && !state.posted) {
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(scheme.errorContainer)
-                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        .align(Alignment.CenterHorizontally)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(MediaColors.control),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_error),
-                        contentDescription = null,
-                        tint = scheme.onErrorContainer,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onErrorContainer,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        shapes = ButtonDefaults.shapes(),
-                        onClick = callbacks.onPost,
-                        enabled = !state.posting,
+                    val canEdit = selectedPoll || selectedLayer?.kind == LAYER_TEXT
+                    if (canEdit) {
+                        PillAction(R.drawable.ic_edit, if (selectedPoll) "Edit poll" else "Edit text", callbacks.onEditSelected)
+                    }
+                    if (!selectedPoll) {
+                        PillAction(R.drawable.ic_arrow_upward, "Bring forward", callbacks.onBringForward)
+                    }
+                    PillAction(R.drawable.ic_delete, "Delete layer", callbacks.onDeleteSelected)
+                }
+            }
+            state.postError?.let { message ->
+                SwipeAway(onDismiss = callbacks.onDismissError) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(MediaColors.control)
+                            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Try again", color = scheme.onErrorContainer)
+                        Icon(
+                            painter = painterResource(R.drawable.ic_error),
+                            contentDescription = null,
+                            tint = MediaColors.downvote,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            shapes = ButtonDefaults.shapes(),
+                            onClick = callbacks.onPost,
+                            enabled = !state.posting,
+                        ) {
+                            Text("Try again", color = Color.White)
+                        }
                     }
                 }
             }
@@ -1033,14 +1030,10 @@ fun PhotoEditorContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                ConnectedChoice(
-                    options = listOf(
-                        Choice("Friends", icon = R.drawable.ic_group, selectedIcon = R.drawable.ic_group_filled),
-                        Choice("Public", icon = R.drawable.ic_public, selectedIcon = R.drawable.ic_public),
-                    ),
-                    selected = if (draft.isPublic) 1 else 0,
-                    onSelect = { callbacks.onAudienceChange(it == 1) },
-                    onMedia = true,
+                AudiencePill(
+                    isPublic = draft.isPublic,
+                    enabled = !state.posting && !state.posted,
+                    onChange = callbacks.onAudienceChange,
                     modifier = Modifier.weight(1f),
                 )
                 PostStoryButton(
@@ -1053,6 +1046,9 @@ fun PhotoEditorContent(
         }
     }
 }
+
+/** One margin for everything around the story, so the controls line up. */
+private val EDITOR_MARGIN = 16.dp
 
 private fun canPostEnabled(draft: StoryDraft): Boolean =
     draft.backgroundImagePath != null ||
@@ -1097,14 +1093,68 @@ private fun PillAction(icon: Int, label: String, onClick: () -> Unit, tint: Colo
     }
 }
 
+/** Who sees the story. The same dark glass as the other tools; only the main action is solid white. */
+@Composable
+private fun AudiencePill(isPublic: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .height(56.dp)
+            .clip(CircleShape)
+            .background(MediaColors.control)
+            .padding(4.dp)
+            .selectableGroup(),
+    ) {
+        AudienceChoice("Friends", R.drawable.ic_group, R.drawable.ic_group_filled, !isPublic, enabled, Modifier.weight(1f)) { onChange(false) }
+        AudienceChoice("Public", R.drawable.ic_public, R.drawable.ic_public, isPublic, enabled, Modifier.weight(1f)) { onChange(true) }
+    }
+}
+
+@Composable
+private fun AudienceChoice(
+    label: String,
+    icon: Int,
+    selectedIcon: Int,
+    selected: Boolean,
+    enabled: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val fill by animateColorAsState(
+        targetValue = if (selected) MediaColors.segmentSelected else Color.Transparent,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "audienceFill",
+    )
+    val content = Color.White.copy(alpha = if (selected) 1f else 0.8f)
+    Row(
+        modifier = modifier
+            .fillMaxHeight()
+            .clip(CircleShape)
+            .background(fill)
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (LocalDensity.current.fontScale < 1.5f) {
+            Icon(painterResource(if (selected) selectedIcon else icon), contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(label, style = MaterialTheme.typography.labelLarge, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PostStoryButton(posting: Boolean, posted: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
     Button(
         onClick = onClick,
         enabled = enabled,
         shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(28.dp)),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MediaColors.controlSelected,
+            contentColor = MediaColors.onControlSelected,
+            disabledContainerColor = if (posting || posted) MediaColors.controlSelected else MediaColors.control,
+            disabledContentColor = if (posting || posted) MediaColors.onControlSelected else MediaColors.onControl.copy(alpha = 0.5f),
+        ),
         contentPadding = PaddingValues(0.dp),
         modifier = Modifier
             .width(132.dp)
@@ -1135,7 +1185,7 @@ private fun PostStoryButton(posting: Boolean, posted: Boolean, enabled: Boolean,
                         .size(28.dp)
                         .graphicsLayer { rotationZ = rotation }
                         .clip(MaterialShapes.Cookie9Sided.toShape())
-                        .background(scheme.onPrimary)
+                        .background(MediaColors.onControlSelected)
                         .semantics { contentDescription = "Posting" },
                 )
             }
@@ -1213,8 +1263,6 @@ private fun EditorLayerItem(
     onGuides: (Boolean, Boolean, Boolean) -> Unit,
 ) {
     val density = LocalDensity.current
-    val currentLayer = rememberUpdatedState(layer)
-    val currentCallbacks = rememberUpdatedState(callbacks)
     val gestureModifier = Modifier
         .placeCenter(layer.x.toFloat() * canvasPxW, layer.y.toFloat() * canvasPxH)
         .graphicsLayer {
@@ -1223,50 +1271,20 @@ private fun EditorLayerItem(
             scaleY = layer.scale.toFloat()
             transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
         }
-        .pointerInput(layer.id, canvasPxW, canvasPxH) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                down.consume()
-                currentCallbacks.value.onSelect(layer.id)
-                val start = currentLayer.value
-                var x = start.x
-                var y = start.y
-                var scale = start.scale
-                var rotation = start.rotation
-                var moved = false
-                var undoStarted = false
-                while (true) {
-                    val event = awaitPointerEvent()
-                    if (event.changes.all { !it.pressed }) break
-                    val pan = event.calculatePan()
-                    val zoom = event.calculateZoom()
-                    val rot = event.calculateRotation()
-                    if (pan != Offset.Zero || zoom != 1f || rot != 0f) {
-                        if (!undoStarted) {
-                            undoStarted = true
-                            currentCallbacks.value.onTransformStart()
-                        }
-                        moved = true
-                        val screenPan = pan * scale.toFloat()
-                        x = (x + screenPan.x / canvasPxW).coerceIn(0.02, 0.98)
-                        y = (y + screenPan.y / canvasPxH).coerceIn(0.02, 0.98)
-                        val (snapX, guideSnapX) = snapToCenter(x)
-                        val (snapY, guideSnapY) = snapToCenter(y)
-                        x = snapX
-                        y = snapY
-                        scale = (scale * zoom).coerceIn(0.5, 4.0)
-                        rotation += rot
-                        currentCallbacks.value.onTransformLayer(layer.id, x, y, scale, rotation)
-                        onGuides(guideSnapX, guideSnapY, moved && y > 0.86)
-                    }
-                    event.changes.forEach { if (it.pressed) it.consume() }
-                }
-                onGuides(false, false, false)
-                if (moved) {
-                    currentCallbacks.value.onTransformEnd(layer.id, y > 0.86)
-                }
-            }
-        }
+        .stickerGestures(
+            key = layer.id,
+            canvasWidth = canvasPxW,
+            canvasHeight = canvasPxH,
+            placement = Placement(layer.x, layer.y, layer.scale, layer.rotation),
+            onTap = { if (layer.kind == LAYER_TEXT) callbacks.onTapText(layer.id) else callbacks.onSelect(layer.id) },
+            onMoveStart = {
+                callbacks.onSelect(layer.id)
+                callbacks.onTransformStart()
+            },
+            onMove = { callbacks.onTransformLayer(layer.id, it.x, it.y, it.scale, it.rotation) },
+            onMoveEnd = { callbacks.onTransformEnd(layer.id, it) },
+            onGuides = onGuides,
+        )
         .then(
             if (selected) {
                 Modifier.drawWithContent {
@@ -1335,7 +1353,7 @@ private fun EditorLayerItem(
     Box(
         modifier = gestureModifier
             .clip(RoundedCornerShape((canvasW.value * 0.06f).dp))
-            .background(if (showPlate) MediaColors.textPlate else Color.Transparent)
+            .background(if (showPlate) textPlateColor(layer.ink) else Color.Transparent)
             .padding(horizontal = padH, vertical = padV),
     ) {
         Text(
@@ -1364,7 +1382,6 @@ private fun EditorPollItem(
     callbacks: EditorCallbacks,
     onGuides: (Boolean, Boolean, Boolean) -> Unit,
 ) {
-    val currentPoll = rememberUpdatedState(poll)
     val currentCallbacks = rememberUpdatedState(callbacks)
     val cardWidth = canvasW * POLL_WIDTH_FRACTION
     val gestureModifier = Modifier
@@ -1381,50 +1398,20 @@ private fun EditorPollItem(
                 currentCallbacks.value.onPollAspect(coords.size.height.toDouble() / coords.size.width)
             }
         }
-        .pointerInput(canvasPxW, canvasPxH) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                down.consume()
-                currentCallbacks.value.onSelect(POLL_SELECTION_ID)
-                val start = currentPoll.value
-                var x = start.x
-                var y = start.y
-                var scale = start.scale
-                var rotation = start.rotation
-                var moved = false
-                var undoStarted = false
-                while (true) {
-                    val event = awaitPointerEvent()
-                    if (event.changes.all { !it.pressed }) break
-                    val pan = event.calculatePan()
-                    val zoom = event.calculateZoom()
-                    val rot = event.calculateRotation()
-                    if (pan != Offset.Zero || zoom != 1f || rot != 0f) {
-                        if (!undoStarted) {
-                            undoStarted = true
-                            currentCallbacks.value.onTransformStart()
-                        }
-                        moved = true
-                        val screenPan = pan * scale.toFloat()
-                        x = (x + screenPan.x / canvasPxW).coerceIn(0.02, 0.98)
-                        y = (y + screenPan.y / canvasPxH).coerceIn(0.02, 0.98)
-                        val (snapX, guideSnapX) = snapToCenter(x)
-                        val (snapY, guideSnapY) = snapToCenter(y)
-                        x = snapX
-                        y = snapY
-                        scale = (scale * zoom).coerceIn(0.5, 4.0)
-                        rotation += rot
-                        currentCallbacks.value.onTransformPoll(x, y, scale, rotation)
-                        onGuides(guideSnapX, guideSnapY, moved && y > 0.86)
-                    }
-                    event.changes.forEach { if (it.pressed) it.consume() }
-                }
-                onGuides(false, false, false)
-                if (moved) {
-                    currentCallbacks.value.onTransformEnd(POLL_SELECTION_ID, y > 0.86)
-                }
-            }
-        }
+        .stickerGestures(
+            key = POLL_SELECTION_ID,
+            canvasWidth = canvasPxW,
+            canvasHeight = canvasPxH,
+            placement = Placement(poll.x, poll.y, poll.scale, poll.rotation),
+            onTap = { callbacks.onSelect(POLL_SELECTION_ID) },
+            onMoveStart = {
+                callbacks.onSelect(POLL_SELECTION_ID)
+                callbacks.onTransformStart()
+            },
+            onMove = { callbacks.onTransformPoll(it.x, it.y, it.scale, it.rotation) },
+            onMoveEnd = { callbacks.onTransformEnd(POLL_SELECTION_ID, it) },
+            onGuides = onGuides,
+        )
         .then(
             if (selected) {
                 Modifier.drawWithContent {

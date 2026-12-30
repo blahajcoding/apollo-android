@@ -33,7 +33,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.blahaj.apollo.ui.theme.MediaColors
 
 data class Choice(
     val label: String,
@@ -47,7 +46,6 @@ fun ConnectedChoice(
     selected: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    onMedia: Boolean = false,
 ) {
     if (options.isEmpty()) return
     val fontScale = LocalDensity.current.fontScale
@@ -66,7 +64,7 @@ fun ConnectedChoice(
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
                         .background(
-                            if (onMedia) MediaColors.control else scheme.surfaceContainerHigh,
+                            scheme.surfaceContainerHigh,
                             RoundedCornerShape(16.dp),
                         )
                         .selectable(
@@ -91,7 +89,7 @@ fun ConnectedChoice(
                     Text(
                         text = option.label,
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (onMedia) MediaColors.onControl else scheme.onSurface,
+                        color = scheme.onSurface,
                         modifier = Modifier.padding(start = 8.dp),
                     )
                 }
@@ -100,19 +98,10 @@ fun ConnectedChoice(
         return
     }
     val scheme = MaterialTheme.colorScheme
-    val colors = if (onMedia) {
-        ToggleButtonDefaults.colors(
-            containerColor = MediaColors.control,
-            contentColor = MediaColors.onControl,
-            checkedContainerColor = MediaColors.controlSelected,
-            checkedContentColor = MediaColors.onControlSelected,
-        )
-    } else {
-        ToggleButtonDefaults.colors(
-            containerColor = scheme.surfaceContainerHigh,
-            contentColor = scheme.onSurface,
-        )
-    }
+    val colors = ToggleButtonDefaults.colors(
+        containerColor = scheme.surfaceContainerHigh,
+        contentColor = scheme.onSurface,
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()

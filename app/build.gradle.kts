@@ -48,7 +48,6 @@ dependencies {
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.nav3.runtime)
-    implementation(libs.nav3.ui)
     implementation(libs.browser)
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)
