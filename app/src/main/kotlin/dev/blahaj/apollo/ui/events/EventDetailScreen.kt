@@ -68,6 +68,7 @@ import dev.blahaj.apollo.ui.components.ApolloSheet
 import dev.blahaj.apollo.ui.components.Avatar
 import dev.blahaj.apollo.ui.components.CenterLoading
 import dev.blahaj.apollo.ui.components.ConfirmDialog
+import dev.blahaj.apollo.ui.components.ReportSheet
 import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.EmptyState
 import dev.blahaj.apollo.ui.components.EventCover
@@ -108,6 +109,10 @@ fun EventDetailScreen(eventId: String) {
 
     var pendingGoing by remember { mutableStateOf<Boolean?>(null) }
     var showCancelDialog by remember { mutableStateOf(false) }
+    var showEditSheet by remember { mutableStateOf(false) }
+    var savingEdit by remember { mutableStateOf(false) }
+    var showReportSheet by remember { mutableStateOf(false) }
+    var reporting by remember { mutableStateOf(false) }
 
     // A new event can open before it is in the synced list; only say "not found" after a sync made since then.
     var checked by remember(eventId) { mutableStateOf(false) }
@@ -168,6 +173,52 @@ fun EventDetailScreen(eventId: String) {
         }
     }
 
+    if (showEditSheet && event != null) {
+        EditEventSheet(
+            event = event,
+            saving = savingEdit,
+            onSave = { options ->
+                savingEdit = true
+                scope.launch {
+                    repo.editEvent(options)
+                        .onSuccess {
+                            savingEdit = false
+                            showEditSheet = false
+                            snackbar.show("Event updated")
+                        }
+                        .onFailure { error ->
+                            savingEdit = false
+                            snackbar.show(error.serverText())
+                        }
+                }
+            },
+            onDismiss = { if (!savingEdit) showEditSheet = false },
+        )
+    }
+
+    if (showReportSheet && event != null) {
+        ReportSheet(
+            title = "Report event",
+            submitting = reporting,
+            onSubmit = { reason ->
+                reporting = true
+                scope.launch {
+                    repo.reportEvent(event.id, reason)
+                        .onSuccess {
+                            reporting = false
+                            showReportSheet = false
+                            snackbar.show("Report sent")
+                        }
+                        .onFailure { error ->
+                            reporting = false
+                            snackbar.show(error.serverText())
+                        }
+                }
+            },
+            onDismiss = { if (!reporting) showReportSheet = false },
+        )
+    }
+
     if (showCancelDialog && event != null) {
         ConfirmDialog(
             title = "Cancel event?",
@@ -216,17 +267,13 @@ fun EventDetailScreen(eventId: String) {
         onCancelEvent = { showCancelDialog = true },
         onGuest = { id -> navigator.go(Route.Profile(id)) },
         onShare = { shareEvent(context, event) },
-        onEdit = {
-            unsupported.show(
-                "Editing events",
-                "Events can't be edited on Android yet. You can cancel it and make a new one.",
-            )
-        },
+        onEdit = { showEditSheet = true },
         onReport = {
-            unsupported.show(
-                "Reporting events",
-                "Reports can't be sent from Android yet. To reach Apollo's review team, report this event in the iPhone app.",
-            )
+            if (state?.canReportEvents == false) {
+                snackbar.show("Event reporting isn't available right now.")
+            } else {
+                showReportSheet = true
+            }
         },
     )
 }
@@ -379,8 +426,8 @@ fun EventDetailContent(
                                         groups = listOf(
                                             listOf(
                                                 ApolloMenuItem("Share", onShare, icon = R.drawable.ic_share),
-                                                ApolloMenuItem("Edit", onEdit, icon = R.drawable.ic_edit, unsupported = true),
-                                                ApolloMenuItem("Report", onReport, icon = R.drawable.ic_flag, unsupported = true),
+                                                ApolloMenuItem("Edit", onEdit, icon = R.drawable.ic_edit),
+                                                ApolloMenuItem("Report", onReport, icon = R.drawable.ic_flag),
                                             ),
                                         ),
                                     )

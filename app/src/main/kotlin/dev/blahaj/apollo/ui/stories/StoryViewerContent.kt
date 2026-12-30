@@ -178,8 +178,8 @@ class StoryViewerCallbacks(
     val onOpenSong: (String) -> Unit = {},
     val onReply: () -> Unit = {},
     val onOpenAuthor: () -> Unit = {},
-    val onUpvoteUnsupported: () -> Unit = {},
-    val onDownvoteUnsupported: () -> Unit = {},
+    val onUpvote: () -> Unit = {},
+    val onDownvote: () -> Unit = {},
     val onToggleMute: () -> Unit = {},
     val onRetryMedia: () -> Unit = {},
     val onMediaReady: () -> Unit = {},
@@ -522,15 +522,15 @@ fun StoryViewerContent(
                 val vote = story.vote ?: 0
                 MediaCircleButton(
                     icon = R.drawable.ic_keyboard_arrow_up,
-                    label = "Upvote, not available on Android",
+                    label = if (vote > 0) "Remove upvote" else "Upvote",
                     tint = if (vote > 0) MediaColors.upvote else Color.White,
-                    onClick = callbacks.onUpvoteUnsupported,
+                    onClick = callbacks.onUpvote,
                 )
                 MediaCircleButton(
                     icon = R.drawable.ic_keyboard_arrow_down,
-                    label = "Downvote, not available on Android",
+                    label = if (vote < 0) "Remove downvote" else "Downvote",
                     tint = if (vote < 0) MediaColors.downvote else Color.White,
-                    onClick = callbacks.onDownvoteUnsupported,
+                    onClick = callbacks.onDownvote,
                 )
             }
         }

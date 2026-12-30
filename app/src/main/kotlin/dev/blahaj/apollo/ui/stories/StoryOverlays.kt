@@ -31,7 +31,6 @@ import dev.blahaj.apollo.data.relativeTime
 import dev.blahaj.apollo.ui.components.Avatar
 import dev.blahaj.apollo.ui.components.CenterLoading
 import dev.blahaj.apollo.ui.components.SegItem
-import dev.blahaj.apollo.ui.components.UnsupportedIcon
 import dev.blahaj.apollo.ui.theme.Space
 
 sealed interface ViewersUi {
@@ -137,10 +136,9 @@ fun OthersStoryMenu(
             }
             DropdownMenuItem(
                 onClick = onReport,
-                text = { Text("Report profile") },
+                text = { Text("Report story") },
                 shape = MenuDefaults.itemShape(count - 1, count).shape,
                 leadingIcon = { Icon(painterResource(R.drawable.ic_flag), contentDescription = null) },
-                trailingContent = { UnsupportedIcon() },
             )
         }
     }
