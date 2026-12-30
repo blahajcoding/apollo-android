@@ -294,6 +294,34 @@ class ApolloClient(
         return parseNullableLong(obj["seq"])
     }
 
+    /** The sound of a voice message: an M4A file. */
+    suspend fun getVoiceMessage(seq: Long): ByteArray {
+        val path = "/messages/$seq/voice"
+        val res = transport.requestBinary(path)
+        val type = res.contentType.substringBefore(';').trim().lowercase()
+        if (res.data.isEmpty() || !(type.startsWith("audio/") || type == "video/mp4" || type == "application/octet-stream")) {
+            throw IllegalStateException("GET $path did not return audio.")
+        }
+        return res.data
+    }
+
+    /** Sends an M4A recording of at most [MAX_VOICE_SECONDS]; the server works out how long it is. Returns the message's number. */
+    suspend fun sendVoiceMessage(roomId: String, audio: ByteArray, clientId: String = UUID.randomUUID().toString()): Long? {
+        require(audio.size >= 16 && String(audio, 4, 4, Charsets.ISO_8859_1) == "ftyp") { "That recording can't be sent." }
+        require(audio.size <= MAX_VOICE_BYTES) { "That recording is too large to send." }
+        val path = roomPath(roomId)
+        val body = buildJsonObject {
+            put("autoRead", false)
+            put("voice", Base64.getEncoder().encodeToString(audio))
+            put("text", "")
+            put("clientID", clientId)
+            put("requestReceipts", true)
+        }
+        val obj = parseElement(transport.requestJson("POST", path, body = body).body) as? JsonObject
+            ?: throw IllegalStateException("POST $path returned an invalid payload.")
+        return parseNullableLong(obj["seq"])
+    }
+
     suspend fun getRoomHistory(roomId: String, before: Long? = null): RoomHistoryResponse {
         val normalizedId = encodeUriComponent(roomId.lowercase())
         val body = buildJsonObject {

@@ -81,6 +81,42 @@ class ConversationsTest {
     }
 
     @Test
+    fun voiceMessagesAreSentAsM4aOnly() = runBlocking {
+        val audio = byteArrayOf(0, 0, 0, 16) + "ftypM4A ".toByteArray() + ByteArray(4)
+        reply = """{"ok":true,"seq":20}"""
+        assertEquals(20L, client.sendVoiceMessage("ROOM", audio, clientId = "c1"))
+        assertLast(
+            "/rooms/room",
+            """{"autoRead":false,"voice":"${java.util.Base64.getEncoder().encodeToString(audio)}","text":"","clientID":"c1","requestReceipts":true}""",
+        )
+        assertTrue(runCatching { client.sendVoiceMessage("room", "RIFF0000WAVEfmt ".toByteArray()) }.isFailure)
+        assertTrue(runCatching { client.sendVoiceMessage("room", audio + ByteArray(2 * 1024 * 1024)) }.isFailure)
+        assertEquals(1, sent.size)
+    }
+
+    @Test
+    fun voiceMessagesAreDownloaded() = runBlocking {
+        val replies = ArrayDeque(
+            listOf(
+                MockResponse.Builder().code(200).addHeader("Content-Type", "audio/mp4").body("sound").build(),
+                jsonResponse("{}", headers = mapOf("Content-Type" to "application/json")),
+                jsonResponse("""{"error":"Message unavailable."}""", code = 404),
+            ),
+        )
+        val paths = mutableListOf<String?>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                paths += request.target
+                return replies.removeFirst()
+            }
+        }
+        assertEquals("sound", String(client.getVoiceMessage(20)))
+        assertTrue(runCatching { client.getVoiceMessage(20) }.isFailure)
+        assertEquals(404, (runCatching { client.getVoiceMessage(99) }.exceptionOrNull() as ApolloApiException).status)
+        assertEquals(listOf("/messages/20/voice", "/messages/20/voice", "/messages/99/voice"), paths)
+    }
+
+    @Test
     fun chatsSayHowTheyAreKept() {
         val state = """{"rooms":[{"id":"r1","members":["a"],"unread":true,"reminder":"M","pinPriority":7,"mutedUntil":-1,
             "messages":[{"seq":1,"sender":"a","text":"Hi","created":7,"editCount":2}]},{"id":"r2","members":["b"]}]}"""

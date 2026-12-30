@@ -52,6 +52,9 @@ data class PendingMessage(
     val gifId: String? = null,
     val reply: MessageQuote? = null,
     val mentions: List<UserMention>? = null,
+    /** An M4A recording, [voiceSeconds] long. */
+    val voice: ByteArray? = null,
+    val voiceSeconds: Double? = null,
     val createdAt: Long = 0L,
     val state: PendingStatus = PendingStatus.Sending,
 )
@@ -94,6 +97,11 @@ interface ApolloRepository {
         mentions: List<UserMention>? = null,
         clientId: String = UUID.randomUUID().toString(),
     ): Result<Long?>
+    /** Sends a recording ([audio] is an M4A file) like [sendMessage], with the same pending message and retry. */
+    suspend fun sendVoice(roomId: String, audio: ByteArray, seconds: Double, clientId: String = UUID.randomUUID().toString()): Result<Long?>
+
+    /** The sound of a voice message, as an M4A file. */
+    suspend fun getVoice(seq: Long): Result<ByteArray>
     suspend fun retryPending(roomId: String, clientId: String): Result<Long?>
     fun discardPending(roomId: String, clientId: String)
 

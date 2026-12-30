@@ -390,6 +390,14 @@ class LiveApolloRepository(
         return deliverPending(pending)
     }
 
+    override suspend fun sendVoice(roomId: String, audio: ByteArray, seconds: Double, clientId: String): Result<Long?> {
+        val pending = PendingMessage(clientId = clientId, roomId = roomId, voice = audio, voiceSeconds = seconds, createdAt = clock())
+        addPending(pending)
+        return deliverPending(pending)
+    }
+
+    override suspend fun getVoice(seq: Long): Result<ByteArray> = apiCall { client.getVoiceMessage(seq) }
+
     // Runs in the repository scope: leaving the chat screen must not cancel a send halfway.
     private suspend fun deliverPending(pending: PendingMessage): Result<Long?> = try {
         scope.async { deliver(pending) }.await()
@@ -400,7 +408,8 @@ class LiveApolloRepository(
 
     private suspend fun deliver(pending: PendingMessage): Result<Long?> {
         val result = apiCall {
-            client.sendMessage(
+            if (pending.voice != null) client.sendVoiceMessage(pending.roomId, pending.voice, pending.clientId)
+            else client.sendMessage(
                 roomId = pending.roomId,
                 text = pending.text,
                 photoJpeg = pending.photoJpeg,
@@ -459,6 +468,7 @@ class LiveApolloRepository(
             mentions = pending.mentions ?: emptyList(),
             gifID = pending.gifId,
             snap = pending.snap,
+            voiceDuration = pending.voiceSeconds,
             reply = pending.reply,
         )
         _state.update { current ->

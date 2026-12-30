@@ -178,6 +178,10 @@ data class Going(
 /** Muted until turned back on. */
 const val MUTED_FOREVER = -1L
 
+/** iOS stops recording a voice message here. */
+const val MAX_VOICE_SECONDS = 60
+internal const val MAX_VOICE_BYTES = 2 * 1024 * 1024
+
 @Serializable
 data class Room(
     val id: String,

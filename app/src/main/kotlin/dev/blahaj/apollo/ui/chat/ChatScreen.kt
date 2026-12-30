@@ -1,5 +1,12 @@
 package dev.blahaj.apollo.ui.chat
 
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.Lifecycle
+import androidx.compose.runtime.CompositionLocalProvider
+import android.provider.Settings
+import android.net.Uri
+import android.content.Intent
+import android.Manifest
 import dev.blahaj.apollo.ui.stories.StoryViewerSource
 import dev.blahaj.apollo.ui.nav.PageBackHandler
 import dev.blahaj.apollo.ui.components.SearchField
@@ -517,6 +524,15 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         }
     }
 
+    fun sendFailed(clientId: String, error: Throwable) {
+        val waiting = repo.pendingMessages.value[roomId]?.any { it.clientId == clientId } == true
+        if (waiting) {
+            snackbar.show(error.userMessage(), action = "Retry", onAction = { retryPendingMessage(clientId) })
+        } else {
+            snackbar.show(error.userMessage())
+        }
+    }
+
     fun sendText() {
         val body = input.trim()
         if (body.isEmpty()) return
@@ -529,39 +545,61 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         replyToSeq = null
         selectedSeq = null
         scope.launch {
-            val result = repo.sendMessage(roomId, text = body, reply = reply, clientId = clientId)
-            if (result.isFailure) {
-                val message = result.exceptionOrNull()?.userMessage() ?: "Message not sent."
-                val hasPending = repo.pendingMessages.value[roomId]?.any { it.clientId == clientId } == true
-                if (hasPending) {
-                    snackbar.show(message, action = "Retry", onAction = { retryPendingMessage(clientId) })
-                } else {
-                    snackbar.show(message)
-                }
-            }
+            repo.sendMessage(roomId, text = body, reply = reply, clientId = clientId).onFailure { sendFailed(clientId, it) }
         }
     }
 
     fun sendPhoto(draft: PhotoDraft, caption: String, snap: Boolean) {
         val clientId = UUID.randomUUID().toString()
         scope.launch {
-            val result = repo.sendMessage(
+            repo.sendMessage(
                 roomId = roomId,
                 text = caption.trim().ifBlank { null },
                 photoJpeg = draft.bytes,
                 snap = snap.takeIf { it },
                 clientId = clientId,
-            )
-            if (result.isFailure) {
-                val message = result.exceptionOrNull()?.userMessage() ?: "Photo not sent."
-                val hasPending = repo.pendingMessages.value[roomId]?.any { it.clientId == clientId } == true
-                if (hasPending) {
-                    snackbar.show(message, action = "Retry", onAction = { retryPendingMessage(clientId) })
-                } else {
-                    snackbar.show(message)
-                }
-            }
+            ).onFailure { sendFailed(clientId, it) }
         }
+    }
+
+    val tools = LocalVoiceTools.current
+    val playback = remember(roomId, tools) {
+        VoicePlayback(scope, newPlayer = { tools.player(context) }, load = repo::getVoice, onProblem = { snackbar.show(it) })
+    }
+    val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            snackbar.show("Hold to record, let go to send")
+        } else {
+            snackbar.show("Apollo needs the microphone for voice messages.", action = "Settings", onAction = {
+                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+            })
+        }
+    }
+    val voice = remember(roomId, tools) {
+        VoiceInput(
+            recording = VoiceRecording(
+                scope = scope,
+                newRecorder = { tools.recorder(context) },
+                onStart = playback::pause,
+                onProblem = { snackbar.show(it) },
+                onSend = { clip ->
+                    val clientId = UUID.randomUUID().toString()
+                    repo.sendVoice(roomId, clip.audio, clip.seconds, clientId).onFailure { sendFailed(clientId, it) }
+                },
+            ),
+            allowed = { tools.mayRecord(context) },
+            ask = { microphone.launch(Manifest.permission.RECORD_AUDIO) },
+        )
+    }
+    DisposableEffect(playback, voice) {
+        onDispose {
+            voice.recording.cancel()
+            playback.release()
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        voice.recording.interrupt()
+        playback.pause()
     }
 
     fun react(messageSeq: Long, emoji: String) {
@@ -654,122 +692,123 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     PageBackHandler(enabled = editingSeq != null) { stopEditing() }
     PageBackHandler(enabled = search != null) { searchQuery = null }
     PageBackHandler(enabled = selectedSeq != null) { selectedSeq = null }
+    PageBackHandler(enabled = voice.recording.phase != RecordingPhase.Idle) { voice.recording.cancel() }
 
-    ChatContent(
-        room = room,
-        me = currentMe,
-        friends = state?.friends.orEmpty(),
-        messages = messages,
-        pending = pending,
-        pendingReactionOverrides = reactionOverrides.toMap(),
-        sync = sync,
-        now = now,
-        isDemo = repo.isDemo,
-        hasEarlier = hasEarlier,
-        loadingEarlier = loadingEarlier,
-        historyError = historyError,
-        ui = ui,
-        listState = listState,
-        onInputChange = { input = it },
-        onSend = { sendText() },
-        onVoiceUnsupported = {
-            unsupported.show("Voice messages", "Voice messages can't be sent from Android yet.")
-        },
-        onAttachMenuOpenChange = { attachMenuOpen = it },
-        onPickPhoto = {
-            attachMenuOpen = false
-            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        },
-        onGifUnsupported = {
-            attachMenuOpen = false
-            unsupported.show("GIF search", "GIF search isn't available on Android yet.")
-        },
-        onPlanEvent = {
-            attachMenuOpen = false
-            navigator.go(Route.NewEvent(invitee = otherId))
-        },
-        onBack = { navigator.back() },
-        onOpenProfile = { id -> navigator.go(Route.Profile(id)) },
-        onMoreMenuAction = { action ->
-            when (action) {
-                ChatMenuAction.ViewProfile -> otherId?.let { navigator.go(Route.Profile(it)) }
-                ChatMenuAction.GroupDetails -> navigator.go(Route.GroupDetails(roomId))
-                ChatMenuAction.Search -> {
-                    searchPosition = 0
-                    searchQuery = ""
+    CompositionLocalProvider(LocalVoicePlayback provides playback) {
+        ChatContent(
+            room = room,
+            me = currentMe,
+            friends = state?.friends.orEmpty(),
+            messages = messages,
+            pending = pending,
+            pendingReactionOverrides = reactionOverrides.toMap(),
+            sync = sync,
+            now = now,
+            isDemo = repo.isDemo,
+            hasEarlier = hasEarlier,
+            loadingEarlier = loadingEarlier,
+            historyError = historyError,
+            ui = ui,
+            listState = listState,
+            onInputChange = { input = it },
+            onSend = { sendText() },
+            voice = voice,
+            onAttachMenuOpenChange = { attachMenuOpen = it },
+            onPickPhoto = {
+                attachMenuOpen = false
+                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onGifUnsupported = {
+                attachMenuOpen = false
+                unsupported.show("GIF search", "GIF search isn't available on Android yet.")
+            },
+            onPlanEvent = {
+                attachMenuOpen = false
+                navigator.go(Route.NewEvent(invitee = otherId))
+            },
+            onBack = { navigator.back() },
+            onOpenProfile = { id -> navigator.go(Route.Profile(id)) },
+            onMoreMenuAction = { action ->
+                when (action) {
+                    ChatMenuAction.ViewProfile -> otherId?.let { navigator.go(Route.Profile(it)) }
+                    ChatMenuAction.GroupDetails -> navigator.go(Route.GroupDetails(roomId))
+                    ChatMenuAction.Search -> {
+                        searchPosition = 0
+                        searchQuery = ""
+                    }
+                    ChatMenuAction.LeaveGroup -> askLeave = true
+                    ChatMenuAction.ClearChat -> if (messages.isEmpty()) snackbar.show("There are no messages to clear") else askClear = true
+                    ChatMenuAction.NewEvent -> navigator.go(Route.NewEvent(invitee = otherId))
+                    ChatMenuAction.Mute -> muting = true
+                    ChatMenuAction.Report -> unsupported.show(
+                        "Report messages",
+                        "Reports can't be sent from Android yet. To reach Apollo's review team, report this message in the iPhone app.",
+                    )
+                    ChatMenuAction.Block -> if (room.group != null) {
+                        pickingMember = true
+                    } else {
+                        blocking = otherId?.let { GroupMember(it, otherProfile?.name ?: "this person", "", otherProfile) }
+                    }
                 }
-                ChatMenuAction.LeaveGroup -> askLeave = true
-                ChatMenuAction.ClearChat -> if (messages.isEmpty()) snackbar.show("There are no messages to clear") else askClear = true
-                ChatMenuAction.NewEvent -> navigator.go(Route.NewEvent(invitee = otherId))
-                ChatMenuAction.Mute -> muting = true
-                ChatMenuAction.Report -> unsupported.show(
+            },
+            onLongPressMessage = { message -> selectedSeq = message.seq },
+            onDismissSelection = { selectedSeq = null },
+            onReact = { messageSeq, emoji -> react(messageSeq, emoji) },
+            onReply = { message ->
+                replyToSeq = message.seq
+                selectedSeq = null
+            },
+            onCopy = { message ->
+                message.text?.let { clipboard.setText(AnnotatedString(it)) }
+                selectedSeq = null
+                snackbar.show("Copied")
+            },
+            onUnsendRequest = { message ->
+                selectedSeq = null
+                unsendConfirmSeq = message.seq
+            },
+            onConfirmUnsend = { messageSeq ->
+                unsendConfirmSeq = null
+                scope.launch {
+                    val result = repo.unsendMessage(messageSeq)
+                    if (result.isSuccess) {
+                        snackbar.show(if (repo.isDemo) "Message unsent (demo)" else "Message unsent")
+                    } else {
+                        snackbar.show(result.exceptionOrNull()?.userMessage() ?: "Couldn't unsend that message.")
+                    }
+                }
+            },
+            onDismissUnsend = { unsendConfirmSeq = null },
+            onReport = {
+                selectedSeq = null
+                unsupported.show(
                     "Report messages",
                     "Reports can't be sent from Android yet. To reach Apollo's review team, report this message in the iPhone app.",
                 )
-                ChatMenuAction.Block -> if (room.group != null) {
-                    pickingMember = true
-                } else {
-                    blocking = otherId?.let { GroupMember(it, otherProfile?.name ?: "this person", "", otherProfile) }
-                }
-            }
-        },
-        onLongPressMessage = { message -> selectedSeq = message.seq },
-        onDismissSelection = { selectedSeq = null },
-        onReact = { messageSeq, emoji -> react(messageSeq, emoji) },
-        onReply = { message ->
-            replyToSeq = message.seq
-            selectedSeq = null
-        },
-        onCopy = { message ->
-            message.text?.let { clipboard.setText(AnnotatedString(it)) }
-            selectedSeq = null
-            snackbar.show("Copied")
-        },
-        onUnsendRequest = { message ->
-            selectedSeq = null
-            unsendConfirmSeq = message.seq
-        },
-        onConfirmUnsend = { messageSeq ->
-            unsendConfirmSeq = null
-            scope.launch {
-                val result = repo.unsendMessage(messageSeq)
-                if (result.isSuccess) {
-                    snackbar.show(if (repo.isDemo) "Message unsent (demo)" else "Message unsent")
-                } else {
-                    snackbar.show(result.exceptionOrNull()?.userMessage() ?: "Couldn't unsend that message.")
-                }
-            }
-        },
-        onDismissUnsend = { unsendConfirmSeq = null },
-        onReport = {
-            selectedSeq = null
-            unsupported.show(
-                "Report messages",
-                "Reports can't be sent from Android yet. To reach Apollo's review team, report this message in the iPhone app.",
-            )
-        },
-        onRetryPending = { clientId -> retryPendingMessage(clientId) },
-        onDeletePending = { clientId -> repo.discardPending(roomId, clientId) },
-        onQuoteClick = { messageSeq -> highlightSeq = messageSeq },
-        onClearReply = { if (editingSeq != null) stopEditing() else replyToSeq = null },
-        onEdit = ::startEditing,
-        onLoadEarlier = { loadEarlier() },
-        onShowNewMessages = {
-            showNewMessages = false
-            scope.launch { listState.animateScrollToItem(0) }
-        },
-        onRetry = { scope.launch { repo.refresh() } },
-        onOpenGroup = { navigator.go(Route.GroupDetails(roomId)) },
-        onOpenCard = ::openCard,
-        onAnswerInvitation = ::answerInvitation,
-        onSearch = {
-            searchPosition = 0
-            searchQuery = it
-        },
-        onSearchOlder = ::searchOlder,
-        onSearchNewer = { if (searchPosition > 0) searchPosition-- },
-        onSearchClose = { searchQuery = null },
-    )
+            },
+            onRetryPending = { clientId -> retryPendingMessage(clientId) },
+            onDeletePending = { clientId -> repo.discardPending(roomId, clientId) },
+            onQuoteClick = { messageSeq -> highlightSeq = messageSeq },
+            onClearReply = { if (editingSeq != null) stopEditing() else replyToSeq = null },
+            onEdit = ::startEditing,
+            onLoadEarlier = { loadEarlier() },
+            onShowNewMessages = {
+                showNewMessages = false
+                scope.launch { listState.animateScrollToItem(0) }
+            },
+            onRetry = { scope.launch { repo.refresh() } },
+            onOpenGroup = { navigator.go(Route.GroupDetails(roomId)) },
+            onOpenCard = ::openCard,
+            onAnswerInvitation = ::answerInvitation,
+            onSearch = {
+                searchPosition = 0
+                searchQuery = it
+            },
+            onSearchOlder = ::searchOlder,
+            onSearchNewer = { if (searchPosition > 0) searchPosition-- },
+            onSearchClose = { searchQuery = null },
+        )
+    }
 
     if (askLeave) {
         LeaveGroupDialog(
@@ -911,7 +950,7 @@ fun ChatContent(
     listState: LazyListState = rememberLazyListState(),
     onInputChange: (String) -> Unit = {},
     onSend: () -> Unit = {},
-    onVoiceUnsupported: () -> Unit = {},
+    voice: VoiceInput? = null,
     onAttachMenuOpenChange: (Boolean) -> Unit = {},
     onPickPhoto: () -> Unit = {},
     onGifUnsupported: () -> Unit = {},
@@ -1094,7 +1133,7 @@ fun ChatContent(
                                         onReactionClick = { emoji -> onReact(message.seq, emoji) },
                                         onReact = { emoji -> onReact(message.seq, emoji) },
                                         onReply = { onReply(message) },
-                                        onCopy = { onCopy(message) },
+                                        onCopy = if (message.text.isNullOrBlank()) null else ({ onCopy(message) }),
                                         onUnsend = { onUnsendRequest(message) },
                                         onEdit = if (item.mine && canEdit(message)) ({ onEdit(message) }) else null,
                                         onReport = onReport,
@@ -1215,7 +1254,7 @@ fun ChatContent(
                     room = room,
                     onInputChange = onInputChange,
                     onSend = onSend,
-                    onVoiceUnsupported = onVoiceUnsupported,
+                    voice = voice,
                     onAttachMenuOpenChange = onAttachMenuOpenChange,
                     onPickPhoto = onPickPhoto,
                     onGifUnsupported = onGifUnsupported,
@@ -1566,6 +1605,7 @@ private data class BubbleSpec(
     val photoSource: ChatPhotoSource? = null,
     val card: StoryCardUi? = null,
     val edited: Boolean = false,
+    val voice: VoiceSource? = null,
 )
 
 private fun bubbleSpecFor(message: Message, reactions: List<MessageReaction>, photoUrl: String? = null): BubbleSpec = BubbleSpec(
@@ -1582,6 +1622,7 @@ private fun bubbleSpecFor(message: Message, reactions: List<MessageReaction>, ph
     reply = message.reply,
     reactions = reactions,
     edited = (message.editCount ?: 0) > 0,
+    voice = message.voiceDuration?.let { VoiceSource("m-${message.seq}", message.seq) },
     // A snap is only for the person who opens it, so its photo is never downloaded here.
     photoSource = photoSourceFor(message.image)
         ?: photoUrl?.takeIf { message.image != null && message.snap != true }?.let { ChatPhotoSource.Url(it) },
@@ -1594,6 +1635,8 @@ private fun pendingBubbleSpecFor(pending: PendingMessage): BubbleSpec = BubbleSp
     snap = pending.snap,
     reply = pending.reply,
     photoSource = pending.photoJpeg?.let { ChatPhotoSource.Bytes(it) },
+    voiceDuration = pending.voiceSeconds,
+    voice = pending.voice?.let { VoiceSource("p-${pending.clientId}", null, it) },
 )
 
 private sealed interface BubbleStatus {
@@ -1625,7 +1668,7 @@ private fun ChatMessageRow(
     onReactionClick: (String) -> Unit,
     onReact: (String) -> Unit,
     onReply: () -> Unit,
-    onCopy: () -> Unit,
+    onCopy: (() -> Unit)?,
     onUnsend: () -> Unit,
     onEdit: (() -> Unit)?,
     onReport: () -> Unit,
@@ -1721,7 +1764,7 @@ private fun ChatPendingRow(
         onReactionClick = {},
         onReact = {},
         onReply = {},
-        onCopy = {},
+        onCopy = null,
         onUnsend = {},
         onReport = {},
         onRetry = onRetry,
@@ -1752,7 +1795,7 @@ private fun ChatBubbleLayout(
     onReactionClick: (String) -> Unit,
     onReact: (String) -> Unit,
     onReply: () -> Unit,
-    onCopy: () -> Unit,
+    onCopy: (() -> Unit)?,
     onUnsend: () -> Unit,
     onReport: () -> Unit,
     onRetry: (() -> Unit)? = null,
@@ -1853,7 +1896,7 @@ private fun ChatBubbleLayout(
                                             },
                                         )
                                         add(CustomAccessibilityAction("Reply") { onReply(); true })
-                                        add(CustomAccessibilityAction("Copy") { onCopy(); true })
+                                        if (onCopy != null) add(CustomAccessibilityAction("Copy") { onCopy(); true })
                                         if (onEdit != null) add(CustomAccessibilityAction("Edit") { onEdit(); true })
                                         if (mine) add(CustomAccessibilityAction("Unsend") { onUnsend(); true })
                                     }
@@ -1864,6 +1907,8 @@ private fun ChatBubbleLayout(
                             spec = spec,
                             mine = mine,
                             highlighted = highlighted,
+                            container = container,
+                            onLongPress = onLongPress,
                             onQuoteClick = onQuoteClick,
                             onAnswerInvitation = onAnswerInvitation,
                         )
@@ -1951,6 +1996,8 @@ private fun BubbleContent(
     spec: BubbleSpec,
     mine: Boolean,
     highlighted: Boolean,
+    container: Color,
+    onLongPress: (() -> Unit)?,
     onQuoteClick: (Long) -> Unit,
     onAnswerInvitation: (Boolean) -> Unit,
 ) {
@@ -2012,7 +2059,10 @@ private fun BubbleContent(
             expired = spec.expired,
             localPhoto = spec.photoSource != null,
         )
-        if (mediaKind != null) {
+        if (mediaKind == MediaKind.Voice && spec.voice != null) {
+            VoiceMessage(spec.voice, spec.voiceDuration ?: 0.0, contentColor, container, onLongPress)
+            if (!spec.text.isNullOrBlank()) Spacer(Modifier.height(6.dp))
+        } else if (mediaKind != null) {
             MediaTile(
                 kind = mediaKind,
                 label = mediaTileLabel(mediaKind, spec.voiceDuration, spec.videoDuration, spec.expired, spec.snap),
@@ -2226,7 +2276,7 @@ private fun ReactionPicker(onReact: (String) -> Unit) {
 private fun MessageActionMenu(
     mine: Boolean,
     onReply: () -> Unit,
-    onCopy: () -> Unit,
+    onCopy: (() -> Unit)?,
     onUnsend: () -> Unit,
     onEdit: (() -> Unit)?,
     onReport: () -> Unit,
@@ -2242,7 +2292,7 @@ private fun MessageActionMenu(
         leadingIconColor = scheme.error,
         trailingIconColor = scheme.error,
     )
-    val count = 3 + (if (mine) 1 else 0) + (if (onEdit != null) 1 else 0)
+    val count = 2 + (if (onCopy != null) 1 else 0) + (if (mine) 1 else 0) + (if (onEdit != null) 1 else 0)
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = scheme.surfaceContainerHighest,
@@ -2257,13 +2307,15 @@ private fun MessageActionMenu(
                 leadingIcon = { Icon(painterResource(R.drawable.ic_reply), contentDescription = null) },
             )
             index++
-            DropdownMenuItem(
-                onClick = onCopy,
-                text = { Text("Copy") },
-                shape = MenuDefaults.itemShape(index, count).shape,
-                leadingIcon = { Icon(painterResource(R.drawable.ic_content_copy), contentDescription = null) },
-            )
-            index++
+            if (onCopy != null) {
+                DropdownMenuItem(
+                    onClick = onCopy,
+                    text = { Text("Copy") },
+                    shape = MenuDefaults.itemShape(index, count).shape,
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_content_copy), contentDescription = null) },
+                )
+                index++
+            }
             if (onEdit != null) {
                 DropdownMenuItem(
                     onClick = onEdit,
@@ -2360,7 +2412,7 @@ private fun ChatComposer(
     room: Room,
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
-    onVoiceUnsupported: () -> Unit,
+    voice: VoiceInput?,
     onAttachMenuOpenChange: (Boolean) -> Unit,
     onPickPhoto: () -> Unit,
     onGifUnsupported: () -> Unit,
@@ -2378,6 +2430,7 @@ private fun ChatComposer(
     var field by remember { mutableStateOf(TextFieldValue(input, TextRange(input.length))) }
     if (field.text != input) field = TextFieldValue(input, TextRange(input.length))
     val focus = remember { FocusRequester() }
+    val recording = voice != null && voice.recording.phase != RecordingPhase.Idle
     LaunchedEffect(editTarget?.seq) { if (editTarget != null) focus.requestFocus() }
     Column(
         modifier = Modifier
@@ -2428,7 +2481,7 @@ private fun ChatComposer(
             Box {
                 FilledIconButton(
                     onClick = { onAttachMenuOpenChange(!attachMenuOpen) },
-                    enabled = editTarget == null,
+                    enabled = editTarget == null && !recording,
                     // As tall as one line of the field next to it.
                     modifier = Modifier.size(56.dp),
                     shapes = IconButtonDefaults.shapes(),
@@ -2456,90 +2509,86 @@ private fun ChatComposer(
                 }
             }
             Spacer(Modifier.width(8.dp))
-            TextField(
-                value = field,
-                onValueChange = {
-                    field = it
-                    if (it.text != input) onInputChange(it.text)
-                },
-                enabled = !savingEdit,
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 56.dp)
-                    .focusRequester(focus),
-                placeholder = {
-                    Text(
-                        text = "Message",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = scheme.onSurfaceVariant,
-                    )
-                },
-                trailingIcon = {
-                    AnimatedContent(
-                        targetState = input.isBlank(),
-                        transitionSpec = {
-                            (
-                                scaleIn(initialScale = 0.8f, animationSpec = motion.fastSpatialSpec()) +
-                                    fadeIn(animationSpec = motion.fastEffectsSpec())
-                                ) togetherWith (
-                                scaleOut(targetScale = 0.8f, animationSpec = motion.fastSpatialSpec()) +
-                                    fadeOut(animationSpec = motion.fastEffectsSpec())
-                                )
-                        },
-                        label = "sendVoiceSwap",
-                    ) { empty ->
-                        if (empty) {
-                            IconButton(
-                                shapes = IconButtonDefaults.shapes(),
-                                onClick = onVoiceUnsupported,
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_graphic_eq),
-                                    contentDescription = "Voice message",
-                                )
-                            }
-                        } else {
-                            FilledIconButton(
-                                onClick = onSend,
-                                enabled = !savingEdit,
-                                shapes = IconButtonDefaults.shapes(),
-                                colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = scheme.primaryContainer,
-                                    contentColor = scheme.onPrimaryContainer,
-                                ),
-                            ) {
-                                Icon(
-                                    painter = painterResource(if (editTarget != null) R.drawable.ic_check else R.drawable.ic_arrow_upward),
-                                    contentDescription = if (editTarget != null) "Save" else "Send",
-                                )
+            Box(modifier = Modifier.weight(1f)) {
+                TextField(
+                    value = field,
+                    onValueChange = {
+                        field = it
+                        if (it.text != input) onInputChange(it.text)
+                    },
+                    enabled = !savingEdit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .focusRequester(focus)
+                        .then(if (recording) Modifier.clearAndSetSemantics {} else Modifier),
+                    placeholder = {
+                        Text(
+                            text = "Message",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    },
+                    trailingIcon = {
+                        AnimatedContent(
+                            // An emptied edit isn't the moment for a voice message.
+                            targetState = input.isBlank() && editTarget == null,
+                            transitionSpec = {
+                                (
+                                    scaleIn(initialScale = 0.8f, animationSpec = motion.fastSpatialSpec()) +
+                                        fadeIn(animationSpec = motion.fastEffectsSpec())
+                                    ) togetherWith (
+                                    scaleOut(targetScale = 0.8f, animationSpec = motion.fastSpatialSpec()) +
+                                        fadeOut(animationSpec = motion.fastEffectsSpec())
+                                    )
+                            },
+                            label = "sendVoiceSwap",
+                        ) { empty ->
+                            if (empty) {
+                                VoiceButton(voice)
+                            } else {
+                                FilledIconButton(
+                                    onClick = onSend,
+                                    enabled = !savingEdit && input.isNotBlank(),
+                                    shapes = IconButtonDefaults.shapes(),
+                                    colors = IconButtonDefaults.filledIconButtonColors(
+                                        containerColor = scheme.primaryContainer,
+                                        contentColor = scheme.onPrimaryContainer,
+                                    ),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(if (editTarget != null) R.drawable.ic_check else R.drawable.ic_arrow_upward),
+                                        contentDescription = if (editTarget != null) "Save" else "Send",
+                                    )
+                                }
                             }
                         }
-                    }
-                },
-                maxLines = 6,
-                shape = RoundedCornerShape(28.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { onSend() }),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = scheme.surfaceContainerHigh,
-                    unfocusedContainerColor = scheme.surfaceContainerHigh,
-                    disabledContainerColor = scheme.surfaceContainerHigh,
-                    errorContainerColor = scheme.surfaceContainerHigh,
-                    focusedTextColor = scheme.onSurface,
-                    unfocusedTextColor = scheme.onSurface,
-                    disabledTextColor = scheme.onSurface,
-                    errorTextColor = scheme.onSurface,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    disabledIndicatorColor = Color.Transparent,
-                    errorIndicatorColor = Color.Transparent,
-                    focusedPlaceholderColor = scheme.onSurfaceVariant,
-                    unfocusedPlaceholderColor = scheme.onSurfaceVariant,
-                    disabledPlaceholderColor = scheme.onSurfaceVariant,
-                    errorPlaceholderColor = scheme.onSurfaceVariant,
-                ),
-            )
+                    },
+                    maxLines = 6,
+                    shape = RoundedCornerShape(28.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { onSend() }),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = scheme.surfaceContainerHigh,
+                        unfocusedContainerColor = scheme.surfaceContainerHigh,
+                        disabledContainerColor = scheme.surfaceContainerHigh,
+                        errorContainerColor = scheme.surfaceContainerHigh,
+                        focusedTextColor = scheme.onSurface,
+                        unfocusedTextColor = scheme.onSurface,
+                        disabledTextColor = scheme.onSurface,
+                        errorTextColor = scheme.onSurface,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent,
+                        errorIndicatorColor = Color.Transparent,
+                        focusedPlaceholderColor = scheme.onSurfaceVariant,
+                        unfocusedPlaceholderColor = scheme.onSurfaceVariant,
+                        disabledPlaceholderColor = scheme.onSurfaceVariant,
+                        errorPlaceholderColor = scheme.onSurfaceVariant,
+                    ),
+                )
+                if (recording) VoiceRecordingBar(voice!!.recording, Modifier.matchParentSize())
+            }
         }
     }
 }

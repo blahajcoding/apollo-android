@@ -29,6 +29,7 @@ class ConversationsTest {
         stories = listOf(Story("s1", mina.id)),
     )
     private var refuse = false
+    private var seq: Long? = null
 
     private val server = FakeServer().also { server ->
         server.handler = { rec ->
@@ -37,7 +38,7 @@ class ConversationsTest {
                 rec.path == "/state" -> server.ok(rec, stateJson(state))
                 refuse -> server.ok(rec, """{"error":"Not now."}""", code = 400)
                 rec.path.endsWith("/edit") -> server.ok(rec, """{"ok":true,"seq":2,"revision":1}""")
-                else -> server.ok(rec, """{"ok":true}""")
+                else -> server.ok(rec, seq?.let { """{"ok":true,"seq":$it}""" } ?: """{"ok":true}""")
             }
         }
     }
@@ -108,6 +109,25 @@ class ConversationsTest {
         repo.setTyping("r1", true)
         repo.setChatPinned("r1", true).getOrThrow()
         assertEquals(2, bodies("/rooms/r1/typing").size)
+    }
+
+    @Test
+    fun aVoiceMessageWaitsIsRetriedAndArrives() = runTest {
+        val repo = repo()
+        val audio = byteArrayOf(0, 0, 0, 16) + "ftypM4A ".toByteArray() + ByteArray(4)
+        refuse = true
+        assertTrue(repo.sendVoice("r1", audio, 2.5, "c9").isFailure)
+        val waiting = repo.pendingMessages.value.getValue("r1").single()
+        assertTrue(waiting.state is PendingStatus.Failed)
+        assertEquals(2.5, waiting.voiceSeconds!!, 0.0)
+        refuse = false
+        seq = 7
+        assertEquals(7L, repo.retryPending("r1", "c9").getOrThrow())
+        assertTrue(repo.pendingMessages.value.isEmpty())
+        assertEquals(1, bodies("/rooms/r1").distinct().size)
+        assertEquals(2, bodies("/rooms/r1").size)
+        val message = repo.state.value!!.rooms.single().messages.last()
+        assertEquals(listOf(7L, 2.5, me.id), listOf(message.seq, message.voiceDuration, message.sender))
     }
 
     @Test

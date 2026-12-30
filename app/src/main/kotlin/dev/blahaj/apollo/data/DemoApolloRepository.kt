@@ -81,6 +81,7 @@ class DemoApolloRepository(
     private val storySent = mutableMapOf<Pair<String, StorySend>, LinkedHashSet<String>>()
     private val groupCodes = mutableMapOf<String, String>()
     private val groupPhotos = mutableMapOf<String, Bitmap>()
+    private val voices = mutableMapOf<Long, ByteArray>()
     private var nextSeq: Long = (seed.state.rooms.flatMap { it.messages }.maxOfOrNull { it.seq } ?: 0L) + 1
     private var idCounter = 100
     private var activeRoom: String? = null
@@ -156,17 +157,30 @@ class DemoApolloRepository(
             snap = snap,
             reply = reply,
         )
-        updateState { st ->
-            st.copy(rooms = st.rooms.map { roomItem ->
-                if (roomItem.id == roomId) {
-                    roomItem.copy(messages = (roomItem.messages + message).sortedBy { it.seq }, revision = (roomItem.revision ?: 0L) + 1)
-                } else {
-                    roomItem
-                }
-            })
-        }
+        addMessage(roomId, message)
         seq
     }
+
+    private fun addMessage(roomId: String, message: Message) = updateState { st ->
+        st.copy(rooms = st.rooms.map { roomItem ->
+            if (roomItem.id == roomId) {
+                roomItem.copy(messages = (roomItem.messages + message).sortedBy { it.seq }, revision = (roomItem.revision ?: 0L) + 1)
+            } else {
+                roomItem
+            }
+        })
+    }
+
+    override suspend fun sendVoice(roomId: String, audio: ByteArray, seconds: Double, clientId: String): Result<Long?> = resultOf {
+        if (!requireRoom(roomId).canSend) throw IllegalStateException("You can't message this person right now.")
+        val seq = nextSeq++
+        voices[seq] = audio
+        addMessage(roomId, Message(clientID = clientId, seq = seq, sender = requireMe().id, sent = true, created = ApolloTime(clock()), voiceDuration = seconds))
+        seq
+    }
+
+    override suspend fun getVoice(seq: Long): Result<ByteArray> =
+        voices[seq]?.let { Result.success(it) } ?: Result.failure(NoSuchElementException("This demo message has no sound."))
 
     override suspend fun retryPending(roomId: String, clientId: String): Result<Long?> =
         Result.failure(NoSuchElementException("Message not found."))
