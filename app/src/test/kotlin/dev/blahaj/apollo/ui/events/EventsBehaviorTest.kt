@@ -65,6 +65,49 @@ class EventsBehaviorTest : ScreenshotTest() {
     }
 
     @Test
+    fun onlyTheHostIsOfferedEditAndCancel() {
+        val event = stateStyleEvent(host = "u-host")
+        compose.setContent {
+            W5Providers(w5Repo()) {
+                EventDetailContent(
+                    state = EventDetailUiState(
+                        event = event,
+                        me = UserProfile("u-me", "Me", "me"),
+                    ),
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("More options").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Share").assertExists()
+        compose.onNodeWithText("Edit").assertDoesNotExist()
+        compose.onNodeWithText("Cancel event").assertDoesNotExist()
+    }
+
+    @Test
+    fun hostIsOfferedEditAndCancel() {
+        val event = stateStyleEvent(host = "u-host")
+        var edited = false
+        compose.setContent {
+            W5Providers(w5Repo()) {
+                EventDetailContent(
+                    state = EventDetailUiState(
+                        event = event,
+                        me = UserProfile("u-host", "Host", "host"),
+                    ),
+                    onEdit = { edited = true },
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Cancel event").assertExists()
+        compose.onNodeWithText("Edit").performClick()
+        compose.waitForIdle()
+        assertTrue(edited)
+    }
+
+    @Test
     fun undecidedUserCanSayTheyreGoing() {
         val event = stateStyleEvent(going = 2, attendees = listOf("u-host"))
         val calls = mutableListOf<Boolean>()

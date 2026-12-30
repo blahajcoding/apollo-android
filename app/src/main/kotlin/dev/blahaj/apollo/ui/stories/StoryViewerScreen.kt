@@ -190,7 +190,10 @@ internal fun StoryViewerScreenInternal(
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     var retryKey by remember(story.id) { mutableIntStateOf(0) }
-    var media by remember(story.id) { mutableStateOf<StoryMediaUi>(StoryMediaUi.Background) }
+    // Photo and video stories start as loading on a neutral dark frame, so nothing coloured flashes before the media arrives.
+    var media by remember(story.id) {
+        mutableStateOf<StoryMediaUi>(if (story.image != null || story.video) StoryMediaUi.Loading else StoryMediaUi.Background)
+    }
     var poster by remember(story.id) { mutableStateOf<Any?>(null) }
     var videoDurationMs by remember(story.id) { mutableLongStateOf(0L) }
     var videoPositionMs by remember(story.id) { mutableLongStateOf(0L) }

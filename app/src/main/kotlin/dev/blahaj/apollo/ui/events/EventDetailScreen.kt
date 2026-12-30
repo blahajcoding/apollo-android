@@ -155,6 +155,8 @@ fun EventDetailScreen(eventId: String) {
 
     fun requestCancelEvent() {
         val current = state?.events?.firstOrNull { it.id == eventId } ?: return
+        // Only the host can cancel; the server refuses anyone else.
+        if (!isHost(current, me?.id)) return
         scope.launch {
             repo.cancelEvent(current.id, current.revision)
                 .onSuccess { navigator.back() }
@@ -181,7 +183,7 @@ fun EventDetailScreen(eventId: String) {
         }
     }
 
-    if (showEditSheet && event != null) {
+    if (showEditSheet && event != null && isHost(event, me?.id)) {
         EditEventSheet(
             event = event,
             saving = savingEdit,
@@ -434,7 +436,6 @@ fun EventDetailContent(
                                         groups = listOf(
                                             listOf(
                                                 ApolloMenuItem("Share", onShare, icon = R.drawable.ic_share),
-                                                ApolloMenuItem("Edit", onEdit, icon = R.drawable.ic_edit),
                                                 ApolloMenuItem("Report", onReport, icon = R.drawable.ic_flag),
                                             ),
                                         ),
@@ -525,6 +526,7 @@ fun EventDetailContent(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         FilledTonalButton(onClick = { inviteOpen = true }, shapes = ButtonDefaults.shapes()) { Text("Invite people") }
                                         Spacer(Modifier.width(8.dp))
+                                        TextButton(onClick = onEdit, shapes = ButtonDefaults.shapes()) { Text("Edit") }
                                         TextButton(onClick = onCancelEvent, shapes = ButtonDefaults.shapes()) {
                                             Text("Cancel event", color = scheme.error)
                                         }

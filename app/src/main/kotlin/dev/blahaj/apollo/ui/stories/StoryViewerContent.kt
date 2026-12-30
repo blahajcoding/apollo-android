@@ -685,9 +685,15 @@ private fun MediaLayer(
 ) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         when (val media = state.media) {
-            StoryMediaUi.Background -> EmberBackdrop(story, Modifier.fillMaxSize())
+            StoryMediaUi.Background -> {
+                if (story.image == null && !story.video) {
+                    EmberBackdrop(story, Modifier.fillMaxSize())
+                } else {
+                    Box(Modifier.fillMaxSize().background(Color.Black))
+                }
+            }
             StoryMediaUi.Loading -> {
-                PosterBackdrop(state.poster, Modifier.fillMaxSize().blur(24.dp))
+                PosterBackdrop(state.poster, Modifier.fillMaxSize().blur(24.dp), story = story)
                 ContainedLoadingIndicator(
                     modifier = Modifier
                         .size(48.dp)
@@ -695,7 +701,7 @@ private fun MediaLayer(
                 )
             }
             StoryMediaUi.Error -> {
-                PosterBackdrop(state.poster, Modifier.fillMaxSize().blur(24.dp))
+                PosterBackdrop(state.poster, Modifier.fillMaxSize().blur(24.dp), story = story)
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -723,7 +729,7 @@ private fun MediaLayer(
             }
             is StoryMediaUi.Photo -> {
                 if (!media.ready) {
-                    PosterBackdrop(state.poster, Modifier.fillMaxSize().blur(24.dp))
+                    PosterBackdrop(state.poster, Modifier.fillMaxSize().blur(24.dp), story = story)
                     ContainedLoadingIndicator(
                         modifier = Modifier
                             .size(48.dp)
@@ -732,14 +738,18 @@ private fun MediaLayer(
                 }
                 val model = media.model
                 when (model) {
-                    null -> PosterBackdrop(state.poster, Modifier.fillMaxSize())
+                    null -> PosterBackdrop(state.poster, Modifier.fillMaxSize(), story = story)
                     is Bitmap -> {
                         val fitted = fittedImageSize(model.width.toFloat() / model.height, frameWidth, frameHeight)
+                        val photoAlpha = rememberMediaFade(ready = media.ready, key = model)
                         Image(
                             bitmap = model.asImageBitmap(),
                             contentDescription = null,
                             contentScale = ContentScale.FillBounds,
-                            modifier = Modifier.size(fitted.width, fitted.height).clip(cornerRadius),
+                            modifier = Modifier
+                                .size(fitted.width, fitted.height)
+                                .clip(cornerRadius)
+                                .graphicsLayer { alpha = photoAlpha },
                         )
                     }
                     else -> {
@@ -747,6 +757,7 @@ private fun MediaLayer(
                         // photo's shape afterwards.
                         var aspect by remember(model) { mutableStateOf<Float?>(null) }
                         val fitted = aspect?.let { fittedImageSize(it, frameWidth, frameHeight) }
+                        val photoAlpha = rememberMediaFade(ready = media.ready, key = model)
                         AsyncImage(
                             model = model,
                             contentDescription = null,
@@ -758,7 +769,8 @@ private fun MediaLayer(
                             },
                             onError = { callbacks.onMediaError() },
                             modifier = (if (fitted == null) Modifier.fillMaxSize() else Modifier.size(fitted.width, fitted.height))
-                                .clip(cornerRadius),
+                                .clip(cornerRadius)
+                                .graphicsLayer { alpha = photoAlpha },
                         )
                     }
                 }
@@ -785,8 +797,21 @@ private fun MediaLayer(
     }
 }
 
+
+/** Fades a story photo in with the M3 effects spring once it has loaded, instead of popping in. */
 @Composable
-private fun PosterBackdrop(poster: Any?, modifier: Modifier = Modifier) {
+private fun rememberMediaFade(ready: Boolean, key: Any?): Float {
+    if (reducedMotion()) return if (ready) 1f else 0f
+    val alpha by animateFloatAsState(
+        targetValue = if (ready) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "storyMediaFade",
+    )
+    return alpha
+}
+
+@Composable
+private fun PosterBackdrop(poster: Any?, modifier: Modifier = Modifier, story: Story? = null) {
     when (poster) {
         is Bitmap -> Image(
             bitmap = poster.asImageBitmap(),
@@ -794,7 +819,12 @@ private fun PosterBackdrop(poster: Any?, modifier: Modifier = Modifier) {
             contentScale = ContentScale.Crop,
             modifier = modifier,
         )
-        null -> Box(modifier = modifier.background(Brush.linearGradient(EmberStops.map { it.second })))
+        // A photo or video that hasn't arrived sits on neutral black; only text stories use the ember backdrop.
+        null -> if (story == null || story.image != null || story.video) {
+            Box(modifier = modifier.background(Color.Black))
+        } else {
+            Box(modifier = modifier.background(Brush.linearGradient(EmberStops.map { it.second })))
+        }
         else -> AsyncImage(
             model = poster,
             contentDescription = null,

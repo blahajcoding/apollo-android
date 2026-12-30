@@ -7,7 +7,7 @@ plugins {
     alias(libs.plugins.roborazzi)
 }
 // Raising this on main publishes a release. Each part stays below 100.
-val appVersion = "0.2.0"
+val appVersion = "0.2.1"
 
 // The release key lives outside the project. Without it, release builds come out unsigned.
 val signing = Properties().apply {
