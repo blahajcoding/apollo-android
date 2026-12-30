@@ -356,7 +356,6 @@ fun StoryViewerContent(
                 ) {
                     BoxWithConstraints(
                         modifier = Modifier
-                            .fillMaxWidth()
                             .aspectRatio(9f / 16f)
                             .clip(cornerRadius)
                             .background(Color.Black),

@@ -96,6 +96,10 @@ fun splitNotifications(
     return newItems to earlier
 }
 
+/** What to mark as read once [items] are on screen. */
+fun unreadNotificationIds(items: List<NotificationItem>): List<Long> =
+    items.filterNot { it.seen }.mapNotNull { item -> item.id.toLongOrNull()?.takeIf { it > 0L } }
+
 fun shouldLoadMoreNotifications(more: Boolean, loading: Boolean, loadingMore: Boolean, itemCount: Int): Boolean =
     more && !loading && !loadingMore && itemCount > 0
 

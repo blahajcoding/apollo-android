@@ -77,6 +77,9 @@ import dev.blahaj.apollo.ui.components.SearchField
 import dev.blahaj.apollo.ui.components.SectionHeader
 import dev.blahaj.apollo.ui.components.SegIcon
 import dev.blahaj.apollo.ui.components.SegItem
+import dev.blahaj.apollo.ui.nav.pageInset
+import dev.blahaj.apollo.ui.nav.pagePadding
+import dev.blahaj.apollo.ui.nav.toolbarClearance
 import dev.blahaj.apollo.ui.settings.PhoneSheet
 import dev.blahaj.apollo.ui.events.serverText
 import dev.blahaj.apollo.ui.nav.Route
@@ -340,7 +343,7 @@ fun FindFriendsContent(
                 value = state.query,
                 onValueChange = onQuery,
                 placeholder = "Name or @handle",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = pageInset + 16.dp, vertical = 4.dp),
             )
             when {
                 state.loading -> CenterLoading(modifier = Modifier.fillMaxSize())
@@ -355,7 +358,7 @@ fun FindFriendsContent(
                 )
                 else -> LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = Space.toolbarClearance + navBottom),
+                    contentPadding = pagePadding(bottom = toolbarClearance + navBottom),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     if (trimmed.isEmpty()) {

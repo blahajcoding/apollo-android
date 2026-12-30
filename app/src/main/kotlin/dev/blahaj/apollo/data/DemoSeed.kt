@@ -440,48 +440,48 @@ internal fun buildDemoSeed(now: Long): DemoSeed {
 
     val notifications = listOf(
         NotificationItem(
-            id = "notif-1", kind = "reaction", actor = ref(mina), name = mina.name,
+            id = "1", kind = "reaction", actor = ref(mina), name = mina.name,
             created = ApolloTime(now - 60), seen = false, roomID = "room-mina", seq = minaMessages.last().seq,
             preview = minaMessages.last().text,
         ),
         NotificationItem(
-            id = "notif-2", kind = "friend_request", actor = ref(zara), name = zara.name,
+            id = "2", kind = "friend_request", actor = ref(zara), name = zara.name,
             created = ApolloTime(now - 300), seen = false,
         ),
         NotificationItem(
-            id = "notif-3", kind = "event_invite", actor = ref(mateo), name = mateo.name,
+            id = "3", kind = "event_invite", actor = ref(mateo), name = mateo.name,
             created = ApolloTime(now - 900), seen = false, eventID = "event-7",
             eventTitle = "Soup supper", invited = true,
         ),
         NotificationItem(
-            id = "notif-4", kind = "reply", actor = ref(theo), name = theo.name,
+            id = "4", kind = "reply", actor = ref(theo), name = theo.name,
             created = ApolloTime(now - 3_600), seen = true, roomID = "room-theo", seq = theoMessages[1].seq,
             preview = theoMessages[1].text,
         ),
         NotificationItem(
-            id = "notif-5", kind = "story_view", actor = ref(suki), name = suki.name,
+            id = "5", kind = "story_view", actor = ref(suki), name = suki.name,
             created = ApolloTime(now - 5_400), seen = true, preview = "Suki viewed your story",
         ),
         NotificationItem(
-            id = "notif-6", kind = "note_vote", actor = ref(ines), name = ines.name,
+            id = "6", kind = "note_vote", actor = ref(ines), name = ines.name,
             created = ApolloTime(now - 7_200), seen = true, preview = "Ines upvoted your note",
         ),
         NotificationItem(
-            id = "notif-7", kind = "mention", actor = ref(jonas), name = jonas.name,
+            id = "7", kind = "mention", actor = ref(jonas), name = jonas.name,
             created = ApolloTime(now - 9_000), seen = true, roomID = "room-group-weekend", seq = groupMessages[2].seq,
             preview = groupMessages[2].text,
         ),
         NotificationItem(
-            id = "notif-8", kind = "event_rsvp", actor = ref(priya), name = priya.name,
+            id = "8", kind = "event_rsvp", actor = ref(priya), name = priya.name,
             created = ApolloTime(now - 12_000), seen = true, eventID = "event-5",
             eventTitle = "Book swap evening", responseCount = 3,
         ),
         NotificationItem(
-            id = "notif-9", kind = "friend_request", actor = ref(lukas), name = lukas.name,
+            id = "9", kind = "friend_request", actor = ref(lukas), name = lukas.name,
             created = ApolloTime(now - 15_000), seen = true,
         ),
         NotificationItem(
-            id = "notif-10", kind = "reaction", actor = ref(suki), name = suki.name,
+            id = "10", kind = "reaction", actor = ref(suki), name = suki.name,
             created = ApolloTime(now - 20_000), seen = true, roomID = "room-suki", seq = sukiMessages.last().seq,
             preview = sukiMessages.last().text,
         ),

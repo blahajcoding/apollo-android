@@ -51,11 +51,17 @@ fun SegItem(
     inSheet: Boolean = false,
     emphasized: Boolean = false,
     verified: Boolean = false,
+    /** What it leads to is open next to the list. */
+    selected: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     val shapes = ListItemDefaults.segmentedShapes(index, count)
     val colors = ListItemDefaults.segmentedColors(
-        containerColor = if (inSheet) scheme.surfaceContainerHighest else scheme.surfaceContainerHigh,
+        containerColor = when {
+            selected -> scheme.secondaryContainer
+            inSheet -> scheme.surfaceContainerHighest
+            else -> scheme.surfaceContainerHigh
+        },
     )
     val titleContent: @Composable () -> Unit = {
         NameWithBadge(

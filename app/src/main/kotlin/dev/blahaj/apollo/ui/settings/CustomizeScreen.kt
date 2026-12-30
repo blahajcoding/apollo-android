@@ -55,6 +55,7 @@ import dev.blahaj.apollo.ui.components.Choice
 import dev.blahaj.apollo.ui.components.ConnectedChoice
 import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.SectionHeader
+import dev.blahaj.apollo.ui.nav.pagePadding
 import dev.blahaj.apollo.ui.theme.ApolloAccent
 import dev.blahaj.apollo.ui.theme.DefaultSwatchDark
 import dev.blahaj.apollo.ui.theme.DefaultSwatchLight
@@ -112,7 +113,7 @@ fun CustomizeContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(inner),
-            contentPadding = PaddingValues(bottom = 32.dp),
+            contentPadding = pagePadding(bottom = 32.dp),
         ) {
             item { SectionHeader(title = "Appearance") }
             item {

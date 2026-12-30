@@ -112,6 +112,29 @@ class LiveApolloRepositoryTest {
     }
 
     @Test
+    fun marksEveryNotificationPastAFailureAndSyncsOnce() = runTest {
+        val server = FakeServer()
+        server.handler = { rec ->
+            when {
+                rec.path == "/me" -> server.ok(rec, profileJson(me))
+                rec.path == "/state" -> server.ok(rec, stateJson(baseState))
+                rec.path == "/notifications/status" -> server.ok(rec, if ("\"id\":2" in rec.body.toString()) "[]" else "{}")
+                else -> error("unexpected ${rec.method} ${rec.path}")
+            }
+        }
+        val repo = LiveApolloRepository(testClient(server), backgroundScope, autoStart = false)
+        repo.refresh()
+        val syncs = server.count { it.path == "/state" }
+
+        assertTrue(repo.markNotificationsRead(emptyList()).isSuccess)
+        assertEquals(syncs, server.count { it.path == "/state" })
+
+        assertTrue(repo.markNotificationsRead(listOf(1L, 2L, 3L)).isFailure)
+        assertEquals(3, server.count { it.path == "/notifications/status" })
+        assertEquals(syncs + 1, server.count { it.path == "/state" })
+    }
+
+    @Test
     fun newAccountIsAskedForAProfileAndThenLoads() = runTest {
         val server = FakeServer()
         val made = AtomicBoolean(false)

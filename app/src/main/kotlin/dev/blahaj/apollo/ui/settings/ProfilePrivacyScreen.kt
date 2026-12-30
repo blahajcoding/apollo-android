@@ -68,6 +68,7 @@ import dev.blahaj.apollo.ui.components.SectionHeader
 import dev.blahaj.apollo.ui.components.SegItem
 import dev.blahaj.apollo.ui.components.UnsupportedIcon
 import dev.blahaj.apollo.ui.events.serverText
+import dev.blahaj.apollo.ui.nav.pagePadding
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -209,7 +210,7 @@ fun ProfilePrivacyContent(
                 )
                 else -> LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 32.dp),
+                    contentPadding = pagePadding(bottom = 32.dp),
                 ) {
                     item { SectionHeader(title = "Who can see your details") }
                     item {

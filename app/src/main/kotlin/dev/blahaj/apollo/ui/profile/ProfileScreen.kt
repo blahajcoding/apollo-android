@@ -13,6 +13,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.ui.unit.coerceAtMost
+import dev.blahaj.apollo.ui.nav.LocalAppLayout
+import dev.blahaj.apollo.ui.nav.LocalBesideOthers
+import dev.blahaj.apollo.ui.nav.LocalPaneBack
+import dev.blahaj.apollo.ui.nav.PaneBack
 import dev.blahaj.apollo.ui.theme.reducedMotion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.statusBars
@@ -493,7 +498,7 @@ private fun ProfileBody(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 bottom = profileBottomPadding(
-                    isTab = state.isTab,
+                    isTab = state.isTab && !LocalAppLayout.current.rail,
                     navigationBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
                 ),
             ),
@@ -647,11 +652,12 @@ private fun ProfileBody(
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (!self || state.isCard) {
+                    val cross = state.isCard || LocalPaneBack.current == PaneBack.Close
+                    if (state.isCard || !self && LocalPaneBack.current != PaneBack.Hidden) {
                         IconButton(shapes = IconButtonDefaults.shapes(), onClick = onBack) {
                             Icon(
-                                painter = painterResource(if (state.isCard) R.drawable.ic_close else R.drawable.ic_arrow_back),
-                                contentDescription = if (state.isCard) "Close" else "Back",
+                                painter = painterResource(if (cross) R.drawable.ic_close else R.drawable.ic_arrow_back),
+                                contentDescription = if (cross) "Close" else "Back",
                             )
                         }
                     } else {
@@ -675,6 +681,9 @@ private fun ProfileBody(
         }
     }
 }
+
+/** Never reached on phones. On a tablet the photo would otherwise push everything else off the screen. */
+private val MAX_HEADER_HEIGHT = 480.dp
 
 @Composable
 private fun ProfileHeader(
@@ -727,12 +736,12 @@ private fun ProfileHeader(
             .fillMaxWidth()
             .clipToBounds(),
     ) {
-        val headerHeight = if (model != null) maxWidth * 1.05f else 280.dp
+        val headerHeight = if (model != null) (maxWidth * 1.05f).coerceAtMost(MAX_HEADER_HEIGHT) else 280.dp
         // Black or white status bar icons, whichever reads better on the part of the photo behind them right now. Once the title bar
         // covers the photo they follow the theme like everywhere else.
         val headerPx = with(density) { headerHeight.toPx() }
         val statusBarPx = WindowInsets.statusBars.getTop(density).toFloat()
-        if (!state.isCard && LocalPageOnTop.current && !covered && parallax < headerPx - statusBarPx) {
+        if (!state.isCard && !LocalBesideOthers.current && LocalPageOnTop.current && !covered && parallax < headerPx - statusBarPx) {
             SystemBarIcons(whiteStatus = whiteStatusIconsOverHeader(tone, if (state.hasAvatar && model != null) scheme.surfaceContainerHigh else scheme.secondaryContainer, scheme.surface, parallax, statusBarPx, headerPx))
         }
         val bottomScrimHeight = if (hasPhoto) {
@@ -801,8 +810,9 @@ private fun ProfileHeader(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (!state.isTab) {
-                    if (state.isCard) MediaIconButton(R.drawable.ic_close, "Close", onBack) else MediaIconButton(R.drawable.ic_arrow_back, "Back", onBack)
+                val pane = LocalPaneBack.current
+                if (!state.isTab && (state.isCard || pane != PaneBack.Hidden)) {
+                    if (state.isCard || pane == PaneBack.Close) MediaIconButton(R.drawable.ic_close, "Close", onBack) else MediaIconButton(R.drawable.ic_arrow_back, "Back", onBack)
                 }
                 if (state.isDemo) DemoChip(Modifier.padding(start = 8.dp), media = true)
                 Spacer(Modifier.weight(1f))

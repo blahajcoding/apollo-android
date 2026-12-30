@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -156,7 +157,8 @@ fun StoryTextEditor(
             .pointerInput(Unit) { detectTapGestures { runCatching { focusRequester.requestFocus() } } }
             .imePadding(),
     ) {
-        val storyWidth = maxWidth
+        // As wide as the 9:16 story it becomes, also when the window is wider. Not from the height here, which shrinks with the keyboard.
+        val storyWidth = minOf(maxWidth, LocalWindowInfo.current.containerDpSize.height * 9f / 16f)
         val look = textLook(text.ink, text.backdrop)
         val storyWidthPx = with(density) { storyWidth.toPx() }
         // The same style and size it gets on the story, so nothing jumps when typing is done.
@@ -169,7 +171,7 @@ fun StoryTextEditor(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = storyWidth * 0.055f)
+                .padding(horizontal = (maxWidth - storyWidth) / 2 + storyWidth * 0.055f)
                 .padding(top = 88.dp, bottom = 168.dp),
             contentAlignment = BiasAlignment(side, 0f),
         ) {

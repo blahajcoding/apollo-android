@@ -69,6 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.blahaj.apollo.R
+import dev.blahaj.apollo.ui.nav.LocalPaneBack
 import dev.blahaj.apollo.ui.nav.PageBackHandler
 import dev.blahaj.apollo.client.ProfileDetailResponse
 import dev.blahaj.apollo.client.Story
@@ -92,6 +93,8 @@ import dev.blahaj.apollo.ui.components.SegItem
 import dev.blahaj.apollo.ui.events.datePickerUtcMillis
 import dev.blahaj.apollo.ui.events.localDateFromPickerUtcMillis
 import dev.blahaj.apollo.ui.events.serverText
+import dev.blahaj.apollo.ui.nav.PaneBack
+import dev.blahaj.apollo.ui.nav.pageInset
 import dev.blahaj.apollo.ui.theme.Space
 import java.io.File
 import java.time.LocalDate
@@ -151,7 +154,7 @@ fun EditProfileScreen() {
     var loadError by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableStateOf(0) }
     var bioBaseline by remember { mutableStateOf<String?>(null) }
-    var pinOverrides by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var pinOverrides by rememberSaveable { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var attempted by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var serverBirthdayError by remember { mutableStateOf<String?>(null) }
@@ -458,6 +461,8 @@ fun EditProfileContent(
             ApolloTopBar(
                 title = "Edit profile",
                 large = false,
+                // There must always be a way out of the changes.
+                close = LocalPaneBack.current != PaneBack.Back,
                 scrollBehavior = scrollBehavior,
                 onBack = { if (changed) showDiscard = true else onBack() },
                 actions = {
@@ -510,7 +515,7 @@ fun EditProfileContent(
                         .verticalScroll(rememberScrollState())
                         .imePadding()
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = pageInset + 16.dp)
                         .padding(bottom = 32.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {

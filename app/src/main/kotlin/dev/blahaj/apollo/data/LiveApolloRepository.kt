@@ -913,6 +913,16 @@ class LiveApolloRepository(
     override suspend fun setNotificationRead(id: Long, read: Boolean): Result<Unit> =
         mutate { client.setNotificationRead(id, read) }
 
+    /** Apollo only takes one at a time. Carries on when the screen that asked is closed, and syncs once at the end. */
+    override suspend fun markNotificationsRead(ids: List<Long>): Result<Unit> {
+        if (ids.isEmpty()) return Result.success(Unit)
+        return scope.async {
+            val results = ids.map { id -> apiCall { client.setNotificationRead(id, true) } }
+            if (results.any { it.isSuccess }) refreshSoon()
+            results.firstOrNull { it.isFailure } ?: Result.success(Unit)
+        }.await()
+    }
+
     override suspend fun markNotificationOpened(id: Long): Result<Unit> =
         apiCall { client.markNotificationOpened(id) }
 

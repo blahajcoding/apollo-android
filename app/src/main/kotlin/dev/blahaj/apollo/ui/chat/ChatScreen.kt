@@ -1,5 +1,8 @@
 package dev.blahaj.apollo.ui.chat
 
+import androidx.compose.ui.unit.coerceAtMost
+import dev.blahaj.apollo.ui.nav.LocalPaneBack
+import dev.blahaj.apollo.ui.nav.PaneBack
 import dev.blahaj.apollo.ui.theme.reducedMotion
 
 import androidx.compose.animation.animateColorAsState
@@ -52,6 +55,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -1180,6 +1184,7 @@ fun ChatContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .consumeWindowInsets(padding)
                 .imePadding(),
         ) {
             OfflineBanner(sync = sync, onRetry = onRetry)
@@ -1457,6 +1462,9 @@ private fun resolveFullName(
     }
 }
 
+/** Wider than any phone needs, so lines stay readable on a tablet. */
+private val MAX_BUBBLE_WIDTH = 480.dp
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatTopBar(
@@ -1478,11 +1486,14 @@ private fun ChatTopBar(
     var moreOpen by remember { mutableStateOf(false) }
     TopAppBar(
         navigationIcon = {
-            IconButton(shapes = IconButtonDefaults.shapes(), onClick = onBack) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_arrow_back),
-                    contentDescription = "Back",
-                )
+            val pane = LocalPaneBack.current
+            if (pane != PaneBack.Hidden) {
+                IconButton(shapes = IconButtonDefaults.shapes(), onClick = onBack) {
+                    Icon(
+                        painter = painterResource(if (pane == PaneBack.Close) R.drawable.ic_close else R.drawable.ic_arrow_back),
+                        contentDescription = if (pane == PaneBack.Close) "Close" else "Back",
+                    )
+                }
             }
         },
         title = {
@@ -1958,7 +1969,7 @@ private fun ChatBubbleLayout(
             .padding(top = gapBefore)
             .graphicsLayer { alpha = if (dimmed) 0.4f else 1f },
     ) {
-        val maxBubble = maxWidth * 0.78f
+        val maxBubble = (maxWidth * 0.78f).coerceAtMost(MAX_BUBBLE_WIDTH)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,

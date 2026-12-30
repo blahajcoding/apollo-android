@@ -319,9 +319,9 @@ internal fun StoryViewerScreenInternal(
     var reportingStory by remember { mutableStateOf(false) }
     var viewersUi by remember(story.id) { mutableStateOf<ViewersUi>(ViewersUi.Loading) }
     var viewersRetry by remember(story.id) { mutableIntStateOf(0) }
-    var showReply by remember(story.id) { mutableStateOf(false) }
+    var showReply by rememberSaveable(story.id) { mutableStateOf(false) }
     val replyDraft = remember(story.id) { StoryReplyDraft() }
-    var replyText by remember(story.id) { mutableStateOf("") }
+    var replyText by rememberSaveable(story.id) { mutableStateOf("") }
     var sendingReply by remember(story.id) { mutableStateOf(false) }
     var sendTo by remember(story.id) { mutableStateOf<StorySend?>(null) }
     var showDeleteDialog by remember(story.id) { mutableStateOf(false) }

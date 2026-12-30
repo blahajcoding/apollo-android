@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -31,8 +32,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,7 +61,10 @@ import dev.blahaj.apollo.ui.LocalNavigator
 import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.chat.formatDuration
 import dev.blahaj.apollo.ui.components.MediaIconButton
+import dev.blahaj.apollo.ui.nav.LocalAppLayout
 import dev.blahaj.apollo.ui.nav.LocalPageOnTop
+import dev.blahaj.apollo.ui.nav.aboveFold
+import dev.blahaj.apollo.ui.nav.belowFold
 import dev.blahaj.apollo.ui.stories.apolloVideoPlayer
 import dev.blahaj.apollo.ui.theme.MediaColors
 import kotlinx.coroutines.delay
@@ -83,11 +89,15 @@ fun ChatVideoScreen(seq: Long) {
         ChatVideoContent(ChatVideoUi(loading = false, failed = true), onClose = nav::back)
         return
     }
+    // Turning or unfolding the device starts this screen over. The video goes on where it was, and stays paused if it was.
+    var savedPosition by rememberSaveable(url) { mutableLongStateOf(0L) }
+    var savedPlaying by rememberSaveable(url) { mutableStateOf(true) }
     var ui by remember(url) { mutableStateOf(ChatVideoUi()) }
     val player = remember(url) {
         apolloVideoPlayer(context, url).apply {
             setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             setHandleAudioBecomingNoisy(true)
+            if (savedPosition > 0) seekTo(savedPosition)
         }
     }
     DisposableEffect(player) {
@@ -107,7 +117,7 @@ fun ChatVideoScreen(seq: Long) {
         }
         player.addListener(listener)
         player.prepare()
-        player.play()
+        if (savedPlaying) player.play()
         onDispose {
             player.removeListener(listener)
             player.release()
@@ -116,6 +126,7 @@ fun ChatVideoScreen(seq: Long) {
     LaunchedEffect(player, ui.playing) {
         while (ui.playing) {
             ui = ui.copy(positionMs = player.currentPosition.coerceAtLeast(0))
+            savedPosition = ui.positionMs
             delay(50)
         }
     }
@@ -132,6 +143,7 @@ fun ChatVideoScreen(seq: Long) {
         ui = ui,
         onClose = nav::back,
         onToggle = {
+            savedPlaying = !player.isPlaying
             if (player.isPlaying) {
                 player.pause()
             } else {
@@ -139,7 +151,10 @@ fun ChatVideoScreen(seq: Long) {
                 player.play()
             }
         },
-        onSeek = { player.seekTo(it) },
+        onSeek = {
+            savedPosition = it
+            player.seekTo(it)
+        },
         onRetry = {
             ui = ChatVideoUi()
             player.prepare()
@@ -167,7 +182,8 @@ fun ChatVideoContent(
             controls = false
         }
     }
-    val shown = controls || !ui.playing
+    // Nothing is in their way below the fold, so they stay.
+    val shown = controls || !ui.playing || LocalAppLayout.current.tabletop != null
     Box(
         Modifier
             .fillMaxSize()
@@ -182,7 +198,7 @@ fun ChatVideoContent(
             },
         contentAlignment = Alignment.Center,
     ) {
-        surface()
+        Box(Modifier.align(Alignment.TopCenter).aboveFold(), contentAlignment = Alignment.Center) { surface() }
         if (ui.failed) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Couldn't play this video.", color = Color.White, style = MaterialTheme.typography.bodyLarge)
@@ -200,7 +216,9 @@ fun ChatVideoContent(
                     modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
                 )
                 if (!ui.failed && ui.durationMs > 0) {
-                    VideoControls(ui, onToggle, onSeek, Modifier.align(Alignment.BottomCenter))
+                    Box(Modifier.align(Alignment.BottomCenter).belowFold(), contentAlignment = Alignment.Center) {
+                        VideoControls(ui, onToggle, onSeek, Modifier.widthIn(max = 640.dp))
+                    }
                 }
             }
         }

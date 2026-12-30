@@ -99,6 +99,8 @@ import dev.blahaj.apollo.ui.components.LabeledField
 import dev.blahaj.apollo.ui.components.OfflineBanner
 import dev.blahaj.apollo.ui.components.SegIcon
 import dev.blahaj.apollo.ui.nav.Route
+import dev.blahaj.apollo.ui.nav.pageInset
+import dev.blahaj.apollo.ui.nav.pagePadding
 import dev.blahaj.apollo.ui.profile.PhotoCache
 import dev.blahaj.apollo.ui.theme.Space
 import java.io.File
@@ -454,7 +456,7 @@ fun NewEventContent(
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .imePadding()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = pageInset + 16.dp, vertical = 8.dp),
                 ) {
                     if (helper != null) {
                         Text(
@@ -488,7 +490,7 @@ fun NewEventContent(
             OfflineBanner(sync = state.sync, onRetry = onRetry)
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = pagePadding(bottom = 24.dp),
             ) {
                 item {
                     Column(
