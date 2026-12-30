@@ -15,6 +15,8 @@ import dev.blahaj.apollo.client.CreateStoryOptions
 import dev.blahaj.apollo.client.CreateStoryResponse
 import dev.blahaj.apollo.client.DiscoverResponse
 import dev.blahaj.apollo.client.GetStoryMediaOptions
+import dev.blahaj.apollo.client.GroupAccess
+import dev.blahaj.apollo.client.GroupPreview
 import dev.blahaj.apollo.client.MeetupEvent
 import dev.blahaj.apollo.client.Message
 import dev.blahaj.apollo.client.MessageQuote
@@ -29,10 +31,13 @@ import dev.blahaj.apollo.client.Story
 import dev.blahaj.apollo.client.StoryMedia
 import dev.blahaj.apollo.client.StoryPollReadResult
 import dev.blahaj.apollo.client.StoryPollResult
+import dev.blahaj.apollo.client.StoryRecipients
+import dev.blahaj.apollo.client.StorySend
 import dev.blahaj.apollo.client.StoryViewer
 import dev.blahaj.apollo.client.UserMention
 import dev.blahaj.apollo.client.UserProfile
 import dev.blahaj.apollo.client.VoteNoteResponse
+import dev.blahaj.apollo.client.groupInviteCode
 import java.io.IOException
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
@@ -308,6 +313,13 @@ class LiveApolloRepository(
         return null
     }
 
+    override fun storyCardModel(storyId: String): Any? {
+        val known = _state.value?.stories?.firstOrNull { it.id.equals(storyId, ignoreCase = true) }
+        return if (known != null) storyModel(known) else client.storyImageUrl(storyId)
+    }
+
+    override fun groupPhotoModel(room: Room): Any? = room.group?.picture?.let { client.groupPhotoUrl(room.id, it) }
+
     override fun messagePhotoUrl(seq: Long): String = client.messagePhotoUrl(seq)
 
     override fun storyVideoUrl(storyId: String): String = client.storyVideoUrl(storyId)
@@ -518,6 +530,37 @@ class LiveApolloRepository(
 
     override suspend fun createRoom(members: List<String>): Result<String> = mutate { client.createRoom(members) }
 
+    override suspend fun previewGroup(link: String): Result<GroupPreview> = apiCall { client.previewGroup(link) }
+
+    override suspend fun joinGroup(link: String): Result<String?> {
+        val before = _state.value?.rooms.orEmpty().mapTo(HashSet()) { it.id }
+        return mutate { client.joinGroup(link) }.map { id ->
+            id ?: _state.value?.rooms.orEmpty().singleOrNull { it.group != null && it.id !in before }?.id
+        }
+    }
+
+    override suspend fun groupInviteLink(roomId: String): Result<String> = apiCall {
+        val invite = client.getGroupInvite(roomId)
+        // The web address of a link isn't known when the server leaves it out; Apollo itself opens this form too.
+        invite.link?.takeIf { groupInviteCode(it) != null } ?: "$GROUP_LINK_PREFIX${invite.code ?: error("This group has no link.")}"
+    }
+
+    override suspend fun setGroupAccess(roomId: String, access: GroupAccess): Result<Unit> =
+        mutate { client.setGroupAccess(roomId, access, groupRevision(roomId)) }
+
+    override suspend fun setGroupDetails(roomId: String, name: String?, photoJpeg: ByteArray?, removePhoto: Boolean): Result<Unit> =
+        mutate { client.setGroupDetails(roomId, groupRevision(roomId), name, photoJpeg, removePhoto) }
+
+    private fun groupRevision(roomId: String): Long =
+        _state.value?.rooms?.firstOrNull { it.id == roomId }?.group?.revision ?: 0
+
+    override suspend fun addToGroup(roomId: String, friendId: String): Result<Unit> = mutate { client.addToGroup(roomId, friendId) }
+
+    override suspend fun leaveGroup(roomId: String): Result<Unit> = mutate {
+        client.leaveGroup(roomId)
+        _state.update { current -> current?.copy(rooms = current.rooms.filterNot { it.id == roomId }) }
+    }
+
     override suspend fun setNote(text: String): Result<Note> = mutate { client.setNote(text) }
 
     override suspend fun deleteNote(noteId: String): Result<Unit> = mutate { client.deleteNote(noteId) }
@@ -561,6 +604,20 @@ class LiveApolloRepository(
 
     override suspend fun getStoryViewers(storyId: String): Result<List<StoryViewer>> =
         apiCall { client.getStoryViewers(storyId) }
+
+    override suspend fun getStoryRecipients(storyId: String, mode: StorySend): Result<StoryRecipients> =
+        apiCall { client.getStoryRecipients(storyId, mode) }
+
+    override suspend fun sendStory(storyId: String, mode: StorySend, people: List<String>): Result<StoryRecipients> =
+        mutate { client.sendStory(storyId, mode, people) }
+
+    override suspend fun revokeStoryInvite(storyId: String, person: String): Result<Unit> =
+        mutate { client.revokeStoryInvite(storyId, person) }
+
+    override suspend fun showStoryOnProfile(storyId: String, show: Boolean): Result<Unit> = mutate {
+        client.showStoryOnProfile(storyId, show)
+        _state.update { it?.copy(rooms = it.rooms.withInvitationAnswer(storyId, _me.value?.id, show)) }
+    }
 
     override suspend fun getStoryMedia(storyId: String, thumbnailOnly: Boolean): Result<StoryMedia> = apiCall {
         client.getStoryMedia(storyId, GetStoryMediaOptions(thumbnailOnly = thumbnailOnly))

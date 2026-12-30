@@ -7,6 +7,7 @@ import dev.blahaj.apollo.client.PersonRef
 import dev.blahaj.apollo.client.Room
 import dev.blahaj.apollo.client.Story
 import dev.blahaj.apollo.client.UserProfile
+import dev.blahaj.apollo.data.ChatMarks
 import dev.blahaj.apollo.data.StoryFilter
 import dev.blahaj.apollo.data.StorySort
 import dev.blahaj.apollo.data.roomPreview
@@ -169,5 +170,21 @@ class HomeLogicTest {
         assertEquals(listOf("Bob Carter", "Cara Diaz"), start.map { it.title })
         assertTrue(start.all { it.supporting == "Tap to start chatting" })
         assertTrue(start.all { it.timeLabel == null })
+    }
+
+    @Test
+    fun pinnedChatsComeFirstAndMarksShow() {
+        val old = roomWith("r1", alice, listOf(msg(1, alice.id, 500, "Old")))
+        val new = roomWith("r2", bob, listOf(msg(1, bob.id, 5, "New")))
+        val marks = ChatMarks(pinned = setOf("r1"), unread = setOf("r2"))
+        val rows = homeChatRows(listOf(new, old), listOf(alice, bob, cara), me, now, marks)
+        assertEquals(listOf("r1", "r2", null), rows.map { it.room?.id })
+        assertTrue(rows[0].pinned && !rows[0].unread)
+        assertTrue(rows[1].unread && rows[1].markedUnread)
+        assertTrue(homeRowDescription(rows[0], now).contains("pinned"))
+        fun labels(row: HomeRow) = chatRowMenu(row).flatten().map { it.second }
+        assertEquals(listOf("View profile", "Unpin", "Notifications", "Mark as unread", "Clear chat", "Block user"), labels(rows[0]))
+        assertEquals(listOf("View profile", "Pin", "Notifications", "Mark as read", "Clear chat", "Block user"), labels(rows[1]))
+        assertEquals(listOf("View profile"), labels(rows[2]))
     }
 }

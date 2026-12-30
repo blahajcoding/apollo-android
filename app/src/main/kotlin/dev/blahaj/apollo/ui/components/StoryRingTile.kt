@@ -6,6 +6,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -62,6 +63,7 @@ fun StoryRingTile(
     onAdd: () -> Unit = {},
     modifier: Modifier = Modifier,
     revision: String? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val extended = LocalExtendedColors.current
@@ -158,11 +160,12 @@ fun StoryRingTile(
                         },
                     )
                     .padding(if (state == RingState.None && !isMe) 0.dp else 6.dp)
-                    .clickable(
+                    .combinedClickable(
                         interactionSource = interaction,
                         indication = LocalIndication.current,
-                        enabled = true,
                         role = Role.Button,
+                        onLongClickLabel = if (onLongClick != null) "Story options" else null,
+                        onLongClick = onLongClick,
                         onClick = onClick,
                     )
                     .semantics { contentDescription = description },

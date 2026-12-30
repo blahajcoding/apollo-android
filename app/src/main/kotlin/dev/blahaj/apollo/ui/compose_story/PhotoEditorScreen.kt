@@ -105,6 +105,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import dev.blahaj.apollo.R
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
+import dev.blahaj.apollo.client.MAX_COLLABORATORS
+import dev.blahaj.apollo.ui.events.FriendPickerSheet
 import dev.blahaj.apollo.ui.nav.LocalZoomOrigins
 import dev.blahaj.apollo.ui.nav.PageBackHandler
 import dev.blahaj.apollo.data.Photos
@@ -112,7 +117,6 @@ import dev.blahaj.apollo.data.userMessage
 import dev.blahaj.apollo.ui.LocalNavigator
 import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.LocalSnackbar
-import dev.blahaj.apollo.ui.LocalUnsupported
 import dev.blahaj.apollo.ui.components.ApolloSheet
 import dev.blahaj.apollo.ui.components.ButtonLoading
 import dev.blahaj.apollo.ui.components.ConfirmDialog
@@ -150,7 +154,7 @@ data class EditorState(
 class EditorCallbacks(
     val onBack: () -> Unit = {},
     val onClose: () -> Unit = {},
-    val onCollaboratorsUnsupported: () -> Unit = {},
+    val onCollaborators: () -> Unit = {},
     val onAddText: () -> Unit = {},
     val onAddPhoto: () -> Unit = {},
     val onOpenLayout: () -> Unit = {},
@@ -179,7 +183,6 @@ fun PhotoEditorScreen(draftId: String) {
     val nav = LocalNavigator.current
     val repo = LocalRepo.current
     val snackbar = LocalSnackbar.current
-    val unsupported = LocalUnsupported.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -256,6 +259,8 @@ fun PhotoEditorScreen(draftId: String) {
         draft = next
         store.save(next)
     }
+
+    var showCollaborators by remember { mutableStateOf(false) }
 
     fun canPostDraft(value: StoryDraft): Boolean =
         value.backgroundImagePath != null ||
@@ -372,6 +377,12 @@ fun PhotoEditorScreen(draftId: String) {
                     posted = true
                     audience.lastPublic = current.isPublic
                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    // The post is done; inviting must not hold up the way back, or stop with it.
+                    if (current.collaborators.isNotEmpty()) {
+                        CoroutineScope(Dispatchers.Main.immediate + SupervisorJob()).launch {
+                            StoryPoster.inviteCollaborators(repo, story.id, current)?.let { snackbar.show(it) }
+                        }
+                    }
                     if (story.olderVersion) snackbar.show("Your story was already posted before your last changes.")
                     delay(POSTED_MOMENT_MS)
                     store.delete(current)
@@ -416,6 +427,25 @@ fun PhotoEditorScreen(draftId: String) {
 
     PageBackHandler { askToDiscard(close = false) }
 
+    if (showCollaborators) {
+        val friends = repo.state.collectAsStateWithLifecycle().value?.friends.orEmpty()
+        FriendPickerSheet(
+            title = "Invite collaborators",
+            friends = friends,
+            initialSelected = loaded.collaborators,
+            confirmLabel = "Done",
+            allowEmpty = true,
+            maxSelected = MAX_COLLABORATORS,
+            note = "Pick up to $MAX_COLLABORATORS friends for this story. They'll get a private invitation when you post and can show it on " +
+                "their profile. An @mention only links to a profile.",
+            onDismiss = { showCollaborators = false },
+            onConfirm = { ids ->
+                showCollaborators = false
+                updateDraft(true) { it.copy(collaborators = ids) }
+            },
+        )
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         PhotoEditorContent(
             state = EditorState(
@@ -434,12 +464,7 @@ fun PhotoEditorScreen(draftId: String) {
             callbacks = EditorCallbacks(
                 onBack = { askToDiscard(close = false) },
                 onClose = { askToDiscard(close = true) },
-                onCollaboratorsUnsupported = {
-                    unsupported.show(
-                        "Inviting collaborators",
-                        "Inviting collaborators isn't available on Android yet. You can @mention friends in your story text.",
-                    )
-                },
+                onCollaborators = { showCollaborators = true },
                 onAddText = {
                     typing = StoryTextState()
                 },
@@ -924,10 +949,26 @@ fun PhotoEditorContent(
                 if (state.isDemo) DemoChip(media = true)
                 MediaIconButton(
                     icon = R.drawable.ic_group_add,
-                    label = "Invite collaborators, not available on Android",
-                    onClick = callbacks.onCollaboratorsUnsupported,
+                    label = when (val count = state.draft.collaborators.size) {
+                        0 -> "Invite collaborators"
+                        1 -> "Collaborators, 1 chosen"
+                        else -> "Collaborators, $count chosen"
+                    },
+                    onClick = callbacks.onCollaborators,
                     enabled = !state.posting && !state.posted,
                 )
+                if (state.draft.collaborators.isNotEmpty()) {
+                    Text(
+                        text = "+${state.draft.collaborators.size}",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = Color.White,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(MediaColors.control)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .clearAndSetSemantics { },
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 MediaIconButton(
                     icon = R.drawable.ic_close,

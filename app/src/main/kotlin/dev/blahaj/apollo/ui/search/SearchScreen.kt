@@ -69,6 +69,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.blahaj.apollo.R
+import dev.blahaj.apollo.ui.components.SegIcon
+import dev.blahaj.apollo.ui.chat.JoinGroupSheet
 import dev.blahaj.apollo.client.AppState
 import dev.blahaj.apollo.client.DiscoverPerson
 import dev.blahaj.apollo.client.Room
@@ -319,6 +321,7 @@ fun SearchContent(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val pullState = rememberPullToRefreshState()
     var newChatOpen by remember { mutableStateOf(false) }
+    var joinOpen by rememberSaveable { mutableStateOf(false) }
     val appState = state.state
     val query = state.query
     val mode = state.mode
@@ -334,6 +337,7 @@ fun SearchContent(
             appState.rooms.none { room -> room.group == null && room.members.any { it.id == id } }
     }
 
+    if (joinOpen) JoinGroupSheet(onDismiss = { joinOpen = false })
     if (newChatOpen && appState != null) {
         NewChatSheet(
             friends = appState.friends,
@@ -341,6 +345,10 @@ fun SearchContent(
             onStartChat = { ids ->
                 newChatOpen = false
                 onStartChat(ids)
+            },
+            onJoinGroup = {
+                newChatOpen = false
+                joinOpen = true
             },
         )
     }
@@ -823,6 +831,7 @@ private fun NewChatSheet(
     friends: List<UserProfile>,
     onDismiss: () -> Unit,
     onStartChat: (List<String>) -> Unit,
+    onJoinGroup: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     var search by remember { mutableStateOf("") }
@@ -838,7 +847,7 @@ private fun NewChatSheet(
                 onClick = { onStartChat(selected) },
                 enabled = selected.isNotEmpty(),
                 shapes = ButtonDefaults.shapes(),
-            ) { Text("Start chat") }
+            ) { Text(if (selected.size > 1) "Create group" else "Start chat") }
         },
     ) {
         SearchField(
@@ -846,6 +855,23 @@ private fun NewChatSheet(
             onValueChange = { search = it },
             placeholder = "Search friends",
         )
+        if (search.isBlank() && selected.isEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Choose one friend for a chat, or more for a group.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            SegItem(
+                index = 0,
+                count = 1,
+                title = "Join a group with a link",
+                leading = { SegIcon(R.drawable.ic_link) },
+                onClick = onJoinGroup,
+                inSheet = true,
+            )
+        }
         if (selectedFriends.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -285,3 +285,32 @@ fun chatGapBefore(position: GroupPosition, hasOlder: Boolean): Dp {
     if (!hasOlder) return 0.dp
     return if (position == GroupPosition.Single || position == GroupPosition.First) 12.dp else 2.dp
 }
+
+/** Messages containing [query], newest first. */
+fun searchMessages(messages: List<Message>, query: String): List<Long> {
+    val wanted = query.trim()
+    if (wanted.isEmpty()) return emptyList()
+    return messages.filter { it.unsent != true && it.text?.contains(wanted, ignoreCase = true) == true }.map { it.seq }.sortedDescending()
+}
+
+data class ChatSearchUi(
+    val query: String = "",
+    val matches: List<Long> = emptyList(),
+    /** Position in [matches], 0 is the newest. */
+    val position: Int = 0,
+    val loading: Boolean = false,
+    /** There are older messages that aren't on the phone yet. */
+    val canLookBack: Boolean = false,
+) {
+    val current: Long? get() = matches.getOrNull(position)
+    val canGoOlder: Boolean get() = query.isNotBlank() && !loading && (position < matches.lastIndex || canLookBack)
+    val canGoNewer: Boolean get() = position > 0
+    val status: String
+        get() = when {
+            query.isBlank() -> ""
+            loading -> "Looking further back…"
+            matches.isNotEmpty() -> "${position + 1} of ${matches.size}" + if (canLookBack) " so far" else ""
+            canLookBack -> "Not in the latest messages"
+            else -> "No messages found"
+        }
+}

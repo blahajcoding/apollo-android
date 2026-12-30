@@ -91,7 +91,7 @@ data class Message(
     val opened: Boolean? = null,
     val expired: Boolean? = null,
     @Serializable(with = LenientReactions::class) val reactions: List<MessageReaction> = emptyList(),
-    val storyCard: JsonElement? = null,
+    val storyCard: StoryCard? = null,
     val receipts: JsonElement? = null,
     val needsDelivery: Boolean? = null,
     val needsRead: Boolean? = null,
@@ -99,12 +99,64 @@ data class Message(
     val reply: MessageQuote? = null,
 )
 
+/** A story sent into a chat. Once the story is gone the server keeps only [kind]. */
+@Serializable
+data class StoryCard(
+    /** "tag" for an invitation to collaborate, "share" for a story someone sent. */
+    val kind: String,
+    @Serializable(with = TolerantStringOrNullSerializer::class) val id: String? = null,
+    /** "sent" for the sender; "pending", "listed" or "hidden" for the person invited. */
+    @Serializable(with = TolerantStringOrNullSerializer::class) val status: String? = null,
+    /** "friends" or "public". */
+    @Serializable(with = TolerantStringOrNullSerializer::class) val audience: String? = null,
+    @Serializable(with = TolerantLongOrNullSerializer::class) val expires: Long? = null,
+) {
+    val isInvitation: Boolean get() = kind == "tag"
+}
+
+/** What sending a story does: ask someone to put it on their profile too, or only show it to them. */
+enum class StorySend(internal val wire: String) { Invite("invite"), Share("share") }
+
+@Serializable
+data class StoryRecipients(
+    /** When listing: who can get the story. After sending: who was asked for. */
+    @Serializable(with = LenientStrings::class) val recipients: List<String> = emptyList(),
+    /** Everyone who already has it. */
+    @Serializable(with = LenientStrings::class) val sent: List<String> = emptyList(),
+    val isPublic: Boolean? = null,
+    /** Invitations left for this story; only for [StorySend.Invite]. */
+    val remaining: Int? = null,
+)
+
+@Serializable
+data class GroupPreview(
+    @Serializable(with = TolerantStringOrNullSerializer::class) val name: String? = null,
+    val count: Int,
+    val member: Boolean = false,
+)
+
+@Serializable
+data class GroupInvite(
+    @Serializable(with = TolerantStringOrNullSerializer::class) val code: String? = null,
+    @Serializable(with = TolerantStringOrNullSerializer::class) val link: String? = null,
+)
+
+enum class GroupAccess(internal val wire: String) {
+    /** Anyone with the link can join, and members can add friends. */
+    Open("open"),
+    Close("close"),
+
+    /** A new link; the old one stops working. */
+    ReplaceLink("replace"),
+}
+
 @Serializable
 data class GroupDetails(
     val creator: String? = null,
     val name: String? = null,
     @Serializable(with = TolerantLongOrNullSerializer::class) val revision: Long? = null,
-    val picture: String? = null,
+    /** Changes with the group's photo; null when there is none (the server sends 0). */
+    @Serializable(with = ImageRefSerializer::class) val picture: String? = null,
     val isPublic: Boolean? = null,
 )
 
@@ -339,6 +391,8 @@ data class ApiReply(
     val token: String? = null,
     val nonce: String? = null,
     val id: String? = null,
+    @Serializable(with = TolerantStringOrNullSerializer::class) val roomID: String? = null,
+    @Serializable(with = TolerantStringOrNullSerializer::class) val status: String? = null,
     @Serializable(with = TolerantLongOrNullSerializer::class) val seq: Long? = null,
     val profile: UserProfile? = null,
     @Serializable(with = LenientReactions::class) val reactions: List<MessageReaction> = emptyList(),

@@ -48,6 +48,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.blahaj.apollo.client.Story
+import dev.blahaj.apollo.client.StorySend
 import dev.blahaj.apollo.client.UserProfile
 import dev.blahaj.apollo.client.lookupAppleMusicSong
 import dev.blahaj.apollo.client.parseAppleMusicSongLink
@@ -267,17 +268,14 @@ internal fun StoryViewerScreenInternal(
     val replyDraft = remember(story.id) { StoryReplyDraft() }
     var replyText by remember(story.id) { mutableStateOf("") }
     var sendingReply by remember(story.id) { mutableStateOf(false) }
-    var showCollaborators by remember(story.id) { mutableStateOf(false) }
+    var sendTo by remember(story.id) { mutableStateOf<StorySend?>(null) }
     var showDeleteDialog by remember(story.id) { mutableStateOf(false) }
-    var pinnedIds by remember(meId) { mutableStateOf<Set<String>>(emptySet()) }
-    var optimisticPublic by remember(story.id) { mutableStateOf<Boolean?>(null) }
-    val effectivePublic = optimisticPublic ?: story.public
+    val ownActions = remember(repo, meId) { OwnStoryActions(repo, snackbar, scope) }
+    val effectivePublic = ownActions.isPublic(story)
 
     LaunchedEffect(meId) {
         val id = meId ?: return@LaunchedEffect
-        repo.getProfile(id).onSuccess { detail ->
-            pinnedIds = detail.pins.map { it.id }.toSet()
-        }
+        ownActions.loadPins(id)
     }
     LaunchedEffect(showViewers, story.id, viewersRetry) {
         if (!showViewers) return@LaunchedEffect
@@ -290,7 +288,7 @@ internal fun StoryViewerScreenInternal(
         )
     }
 
-    val sheetOpen = showViewers || showReply || showCollaborators || showDeleteDialog
+    val sheetOpen = showViewers || showReply || sendTo != null || showDeleteDialog
     val paused = shouldPauseStory(
         menuOpen = menuOpen,
         sheetOpen = sheetOpen,
@@ -457,53 +455,27 @@ internal fun StoryViewerScreenInternal(
                 ) {
                     if (isOwn) {
                         OwnStoryMenu(
-                            pinned = story.id in pinnedIds,
+                            pinned = ownActions.isPinned(story),
                             isPublic = effectivePublic,
-                            hasCollaborators = story.collaborators.isNotEmpty(),
                             onViewers = {
                                 menuOpen = false
                                 showViewers = true
                             },
                             onTogglePin = {
                                 menuOpen = false
-                                val target = !(story.id in pinnedIds)
-                                val wasPinned = story.id in pinnedIds
-                                pinnedIds = if (target) pinnedIds + story.id else pinnedIds - story.id
-                                scope.launch {
-                                    repo.setStoryPinned(story.id, target).onFailure { error ->
-                                        pinnedIds = if (wasPinned) pinnedIds + story.id else pinnedIds - story.id
-                                        snackbar.show(error.userMessage())
-                                    }
-                                }
+                                ownActions.togglePinned(story)
                             },
                             onToggleAudience = {
                                 menuOpen = false
-                                val target = !effectivePublic
-                                optimisticPublic = target
-                                scope.launch {
-                                    repo.setStoryAudience(story.id, target).onFailure { error ->
-                                        optimisticPublic = null
-                                        snackbar.show(error.userMessage())
-                                    }
-                                }
+                                ownActions.toggleAudience(story)
                             },
                             onShare = {
                                 menuOpen = false
-                                unsupported.show(
-                                    "Share story image",
-                                    "Sharing a story image isn't built yet. Take a screenshot of the story if you need to share it.",
-                                )
+                                sendTo = StorySend.Share
                             },
                             onCollaborators = {
                                 menuOpen = false
-                                if (story.collaborators.isNotEmpty()) {
-                                    showCollaborators = true
-                                } else {
-                                    unsupported.show(
-                                        "Inviting collaborators",
-                                        "Inviting collaborators isn't available on Android yet. You can @mention friends in your story text.",
-                                    )
-                                }
+                                sendTo = StorySend.Invite
                             },
                             onDelete = {
                                 menuOpen = false
@@ -519,10 +491,20 @@ internal fun StoryViewerScreenInternal(
                             },
                             onShare = {
                                 menuOpen = false
-                                unsupported.show(
-                                    "Share story image",
-                                    "Sharing a story image isn't built yet. Take a screenshot of the story if you need to share it.",
-                                )
+                                sendTo = StorySend.Share
+                            },
+                            onRemoveFromProfile = if (story.collaborators.any { it.id == meId }) {
+                                {
+                                    menuOpen = false
+                                    scope.launch {
+                                        repo.showStoryOnProfile(story.id, false).fold(
+                                            onSuccess = { snackbar.show("Removed from your profile") },
+                                            onFailure = { snackbar.show(it.userMessage()) },
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
                             },
                             onReport = {
                                 menuOpen = false
@@ -548,17 +530,7 @@ internal fun StoryViewerScreenInternal(
             }
         }
 
-        if (showCollaborators) {
-            val collaborators = story.collaborators.map { ref ->
-                ref.profile ?: findProfile(appState, me, ref.id) ?: UserProfile(ref.id, "Collaborator", "user")
-            }
-            ApolloSheet(title = null, onDismiss = { showCollaborators = false }) {
-                CollaboratorsSheetContent(
-                    collaborators = collaborators,
-                    onClose = { showCollaborators = false },
-                )
-            }
-        }
+        sendTo?.let { mode -> StoryPeopleSheet(story, mode, scope, onDismiss = { sendTo = null }) }
 
         if (showReply) {
             ApolloSheet(title = "Reply to ${author?.name ?: "story"}", onDismiss = { if (!sendingReply) showReply = false }) {
@@ -584,22 +556,12 @@ internal fun StoryViewerScreenInternal(
         }
 
         if (showDeleteDialog) {
-            ConfirmDialog(
-                title = "Delete this story?",
-                body = "It disappears for everyone. This can't be undone.",
-                confirm = "Delete",
+            DeleteStoryDialog(
                 onConfirm = {
                     showDeleteDialog = false
-                    val id = story.id
-                    scope.launch {
-                        repo.deleteStory(id).fold(
-                            onSuccess = { nav.back() },
-                            onFailure = { error -> snackbar.show(error.userMessage()) },
-                        )
-                    }
+                    ownActions.delete(story) { nav.back() }
                 },
                 onDismiss = { showDeleteDialog = false },
-                destructive = true,
             )
         }
     }

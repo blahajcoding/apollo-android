@@ -16,7 +16,11 @@ import dev.blahaj.apollo.client.CreateStoryResponse
 import dev.blahaj.apollo.client.DiscoverPerson
 import dev.blahaj.apollo.client.DiscoverResponse
 import dev.blahaj.apollo.client.Going
+import dev.blahaj.apollo.client.GROUP_LINK_HELP
+import dev.blahaj.apollo.client.GroupAccess
 import dev.blahaj.apollo.client.GroupDetails
+import dev.blahaj.apollo.client.GroupPreview
+import dev.blahaj.apollo.client.MAX_COLLABORATORS
 import dev.blahaj.apollo.client.MeetupEvent
 import dev.blahaj.apollo.client.Message
 import dev.blahaj.apollo.client.MessageQuote
@@ -28,19 +32,24 @@ import dev.blahaj.apollo.client.ProfileDetailResponse
 import dev.blahaj.apollo.client.Room
 import dev.blahaj.apollo.client.RoomHistoryResponse
 import dev.blahaj.apollo.client.Story
+import dev.blahaj.apollo.client.StoryCard
 import dev.blahaj.apollo.client.StoryMedia
 import dev.blahaj.apollo.client.StoryPoll
 import dev.blahaj.apollo.client.StoryPollReadResult
 import dev.blahaj.apollo.client.StoryPollResult
+import dev.blahaj.apollo.client.StoryRecipients
+import dev.blahaj.apollo.client.StorySend
 import dev.blahaj.apollo.client.StoryViewer
 import dev.blahaj.apollo.client.UserMention
 import dev.blahaj.apollo.client.UserProfile
 import dev.blahaj.apollo.client.VoteNoteResponse
+import dev.blahaj.apollo.client.groupInviteCode
 import java.time.Instant
 import java.time.LocalDate
 import java.time.Period
 import java.time.ZoneOffset
 import java.util.Base64
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,6 +78,9 @@ class DemoApolloRepository(
     private val customAvatars = mutableMapOf<String, ByteArray>()
     private val avatarCache = mutableMapOf<String, Bitmap>()
     private val coverCache = mutableMapOf<String, Bitmap>()
+    private val storySent = mutableMapOf<Pair<String, StorySend>, LinkedHashSet<String>>()
+    private val groupCodes = mutableMapOf<String, String>()
+    private val groupPhotos = mutableMapOf<String, Bitmap>()
     private var nextSeq: Long = (seed.state.rooms.flatMap { it.messages }.maxOfOrNull { it.seq } ?: 0L) + 1
     private var idCounter = 100
     private var activeRoom: String? = null
@@ -696,6 +708,147 @@ class DemoApolloRepository(
         updateState { st -> st.copy(events = st.events.filterNot { it.id == eventId }) }
     }
 
+    override fun storyCardModel(storyId: String): Any? =
+        _state.value?.stories?.firstOrNull { it.id == storyId }?.let(::storyModel)
+
+    override fun groupPhotoModel(room: Room): Any? = room.group?.picture?.let { groupPhotos[room.id] }
+
+    private fun requireStory(storyId: String): Story =
+        _state.value?.stories?.firstOrNull { it.id == storyId } ?: throw NoSuchElementException("This story is no longer available.")
+
+    override suspend fun getStoryRecipients(storyId: String, mode: StorySend): Result<StoryRecipients> =
+        resultOf { recipientsNow(requireStory(storyId), mode, _state.value?.friends.orEmpty().map { it.id } - requireStory(storyId).author) }
+
+    private fun recipientsNow(story: Story, mode: StorySend, people: List<String>): StoryRecipients {
+        val sent = storySent[story.id to mode].orEmpty()
+        return StoryRecipients(
+            recipients = people,
+            sent = sent.toList(),
+            isPublic = story.public,
+            remaining = if (mode == StorySend.Invite) MAX_COLLABORATORS - sent.size else null,
+        )
+    }
+
+    override suspend fun sendStory(storyId: String, mode: StorySend, people: List<String>): Result<StoryRecipients> {
+        val story = resultOf { requireStory(storyId) }.getOrElse { return Result.failure(it) }
+        for (person in people) {
+            val roomId = createRoom(listOf(person)).getOrElse { return Result.failure(it) }
+            val message = Message(
+                seq = nextSeq++,
+                sender = requireMe().id,
+                text = if (mode == StorySend.Invite) "Invited you to collaborate on a story" else "Shared a story",
+                sent = true,
+                created = ApolloTime(clock()),
+                storyCard = StoryCard(
+                    kind = if (mode == StorySend.Invite) "tag" else "share",
+                    id = story.id,
+                    status = "sent",
+                    audience = if (story.public) "public" else "friends",
+                    expires = story.created.epochSeconds + 24 * 3600,
+                ),
+            )
+            updateRoom(roomId) { it.copy(messages = it.messages + message) }
+        }
+        storySent.getOrPut(storyId to mode) { linkedSetOf() } += people
+        return Result.success(recipientsNow(story, mode, people))
+    }
+
+    override suspend fun revokeStoryInvite(storyId: String, person: String): Result<Unit> = resultOf {
+        storySent[storyId to StorySend.Invite]?.remove(person)
+        updateState { st ->
+            st.copy(stories = st.stories.map { story ->
+                if (story.id == storyId) story.copy(collaborators = story.collaborators.filterNot { it.id == person }) else story
+            })
+        }
+    }
+
+    override suspend fun showStoryOnProfile(storyId: String, show: Boolean): Result<Unit> = resultOf {
+        val me = requireMe()
+        requireStory(storyId)
+        updateState { st ->
+            st.copy(
+                rooms = st.rooms.withInvitationAnswer(storyId, me.id, show),
+                stories = st.stories.map { story ->
+                    if (story.id != storyId) return@map story
+                    val others = story.collaborators.filterNot { it.id == me.id }
+                    story.copy(collaborators = if (show) others + PersonRef(me.id, me) else others)
+                },
+            )
+        }
+    }
+
+    override suspend fun previewGroup(link: String): Result<GroupPreview> = resultOf {
+        val code = groupInviteCode(link) ?: throw IllegalArgumentException(GROUP_LINK_HELP)
+        val mine = _state.value?.rooms?.firstOrNull { it.group != null && groupCodes[it.id] == code }
+        GroupPreview(mine?.group?.name ?: DEMO_GROUP, mine?.let { groupSize(it, requireMe().id) } ?: 3, member = mine != null)
+    }
+
+    override suspend fun joinGroup(link: String): Result<String?> = resultOf {
+        val code = groupInviteCode(link) ?: throw IllegalArgumentException(GROUP_LINK_HELP)
+        groupCodes.entries.firstOrNull { it.value == code }?.key ?: "room-${idCounter++}".also { id ->
+            val people = _state.value?.friends.orEmpty().takeLast(2)
+            val room = Room(
+                id = id,
+                members = people.map { PersonRef(it.id, it) },
+                canSend = true,
+                group = GroupDetails(creator = people.firstOrNull()?.id, name = DEMO_GROUP, revision = 1, isPublic = true),
+            )
+            groupCodes[id] = code
+            updateState { st -> st.copy(rooms = listOf(room) + st.rooms) }
+        }
+    }
+
+    override suspend fun groupInviteLink(roomId: String): Result<String> = resultOf {
+        if (requireRoom(roomId).group?.isPublic != true) throw IllegalStateException("Link unavailable.")
+        GROUP_LINK_PREFIX + groupCodes.getOrPut(roomId) { UUID.randomUUID().toString() }
+    }
+
+    private fun requireOwnGroup(roomId: String) {
+        if (requireRoom(roomId).group?.creator != requireMe().id) {
+            throw IllegalStateException("Only the group creator can edit this group.")
+        }
+    }
+
+    private fun updateGroup(roomId: String, change: (GroupDetails) -> GroupDetails) = updateRoom(roomId) { room ->
+        room.copy(group = room.group?.let { change(it).copy(revision = (it.revision ?: 0) + 1) })
+    }
+
+    override suspend fun setGroupAccess(roomId: String, access: GroupAccess): Result<Unit> = resultOf {
+        requireOwnGroup(roomId)
+        if (access != GroupAccess.Open) groupCodes.remove(roomId)
+        updateGroup(roomId) { it.copy(isPublic = access != GroupAccess.Close) }
+    }
+
+    override suspend fun setGroupDetails(roomId: String, name: String?, photoJpeg: ByteArray?, removePhoto: Boolean): Result<Unit> =
+        resultOf {
+            requireOwnGroup(roomId)
+            photoJpeg?.let { bytes -> decodeBitmap(bytes)?.let { groupPhotos[roomId] = it } }
+            updateGroup(roomId) { group ->
+                group.copy(
+                    name = if (name == null) group.name else name.trim().ifEmpty { null },
+                    picture = when {
+                        removePhoto -> null
+                        photoJpeg != null -> "${idCounter++}"
+                        else -> group.picture
+                    },
+                )
+            }
+        }
+
+    override suspend fun addToGroup(roomId: String, friendId: String): Result<Unit> = resultOf {
+        val friend = findProfile(friendId) ?: throw NoSuchElementException("That friend can't join this group.")
+        if (requireRoom(roomId).group?.isPublic != true) throw IllegalStateException("You can only add friends to an open public group.")
+        updateRoom(roomId) { room -> room.copy(members = room.members.filterNot { it.id == friendId } + PersonRef(friend.id, friend)) }
+    }
+
+    override suspend fun leaveGroup(roomId: String): Result<Unit> = resultOf {
+        requireRoom(roomId)
+        updateState { st -> st.copy(rooms = st.rooms.filterNot { it.id == roomId }) }
+    }
+
+    private fun updateRoom(roomId: String, change: (Room) -> Room) =
+        updateState { st -> st.copy(rooms = st.rooms.map { if (it.id == roomId) change(it) else it }) }
+
     private fun requireMe(): UserProfile = _me.value ?: throw IllegalStateException("Not signed in.")
 
     private fun requireRoom(roomId: String): Room =
@@ -807,6 +960,7 @@ class DemoApolloRepository(
     }
 
     companion object {
+        private const val DEMO_GROUP = "Sunday Runners"
         private const val PAGE_SIZE = 10
         private val USERNAME_REGEX = Regex("^(?=.{3,24}$)[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*$")
         private val MENTION_REGEX = Regex("@([A-Za-z0-9_.]+)")

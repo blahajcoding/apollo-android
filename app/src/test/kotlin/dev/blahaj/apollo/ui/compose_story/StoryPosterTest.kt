@@ -152,4 +152,19 @@ class StoryPosterTest {
         assertTrue(posted.olderVersion)
         assertEquals(1, repo.creates)
     }
+
+    @Test
+    fun collaboratorsAreInvitedOnceTheStoryIsUp() = runTest {
+        val repo = repo()
+        val draft = photoDraft().copy(collaborators = listOf("user-mina", "user-theo"))
+        val id = StoryPoster.post(repo, draft) { byteArrayOf(1) }.getOrThrow()
+        assertNull(StoryPoster.inviteCollaborators(repo, id, draft))
+        fun sent() = repo.state.value!!.rooms.flatMap { it.messages }.count { it.storyCard?.id == id }
+        assertEquals(2, sent())
+        // A second try sends nothing twice, and says who can't be asked.
+        val message = StoryPoster.inviteCollaborators(repo, id, draft.copy(collaborators = draft.collaborators + "user-nobody"))
+        assertEquals("Your story is posted. 1 of the people you chose can't be invited.", message)
+        assertEquals(2, sent())
+        assertTrue(StoryPoster.inviteCollaborators(repo, "gone", draft)!!.contains("invitations weren't sent"))
+    }
 }

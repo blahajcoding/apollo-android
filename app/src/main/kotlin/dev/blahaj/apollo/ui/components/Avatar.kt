@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -24,7 +23,9 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import java.text.BreakIterator
 import java.util.Locale
+import dev.blahaj.apollo.client.Room
 import dev.blahaj.apollo.client.UserProfile
+import dev.blahaj.apollo.data.roomPeople
 import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.theme.LocalExtendedColors
 
@@ -88,47 +89,69 @@ fun Avatar(
     }
 }
 
+/** A group's photo, or the faces of up to three people in it (you included, as on iPhone). */
+@Composable
+fun RoomAvatar(
+    room: Room,
+    me: UserProfile?,
+    friends: List<UserProfile>,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    showPhoto: Boolean = true,
+) {
+    val people = roomPeople(room, me?.id, friends)
+    val faces = if (me != null && room.pastGroup != true) people.take(2) + me + people.drop(2) else people
+    GroupAvatar(faces, size, modifier, photo = if (showPhoto) LocalRepo.current.groupPhotoModel(room) else null)
+}
+
 @Composable
 fun GroupAvatar(
     people: List<UserProfile>,
     size: Dp,
     modifier: Modifier = Modifier,
+    photo: Any? = null,
 ) {
-    val sub = size * 0.68f
+    val scheme = MaterialTheme.colorScheme
+    val faces = people.take(3)
     Box(modifier = modifier.size(size)) {
-        val first = people.getOrNull(0)
-        val second = people.getOrNull(1)
-        when {
-            first == null -> Box(
+        when (faces.size) {
+            0 -> Box(
                 Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                    .background(scheme.secondaryContainer),
             )
-            second == null -> Avatar(first.id, first.name, size, revision = first.revision)
+            1 -> Avatar(faces[0].id, faces[0].name, size, revision = faces[0].revision)
             else -> {
-                Avatar(
-                    userId = first.id,
-                    name = first.name,
-                    size = sub,
-                    revision = first.revision,
-                    modifier = Modifier.align(Alignment.TopStart),
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(sub)
-                        .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
-                ) {
-                    Avatar(
-                        userId = second.id,
-                        name = second.name,
-                        size = sub,
-                        revision = second.revision,
-                        modifier = Modifier.offset(1.dp, 1.dp),
-                    )
+                val trio = faces.size == 3
+                val face = size * if (trio) 0.56f else 0.68f
+                val places = if (trio) {
+                    listOf(Alignment.TopCenter, Alignment.BottomStart, Alignment.BottomEnd)
+                } else {
+                    listOf(Alignment.TopStart, Alignment.BottomEnd)
+                }
+                faces.forEachIndexed { index, person ->
+                    Box(
+                        modifier = Modifier
+                            .align(places[index])
+                            .size(face)
+                            .clip(CircleShape)
+                            .background(scheme.surface),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        // The gap around each face keeps overlapping ones apart.
+                        Avatar(person.id, person.name, face - if (index == 0) 0.dp else 4.dp, revision = person.revision)
+                    }
                 }
             }
+        }
+        if (photo != null) {
+            AsyncImage(
+                model = photo,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().clip(CircleShape),
+            )
         }
     }
 }

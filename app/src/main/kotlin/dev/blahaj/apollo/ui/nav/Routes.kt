@@ -12,6 +12,12 @@ sealed interface Route : NavKey {
     data class Chat(val roomId: String, val seq: Long? = null) : Route
 
     @Serializable
+    data class GroupDetails(val roomId: String) : Route
+
+    @Serializable
+    data class EditGroup(val roomId: String) : Route
+
+    @Serializable
     data object Notifications : Route
 
     @Serializable

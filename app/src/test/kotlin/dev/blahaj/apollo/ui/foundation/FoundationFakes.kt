@@ -10,6 +10,8 @@ import dev.blahaj.apollo.client.CreateStoryResponse
 import dev.blahaj.apollo.client.DiscoverPerson
 import dev.blahaj.apollo.client.DiscoverResponse
 import dev.blahaj.apollo.client.Going
+import dev.blahaj.apollo.client.GroupAccess
+import dev.blahaj.apollo.client.GroupPreview
 import dev.blahaj.apollo.client.MeetupEvent
 import dev.blahaj.apollo.client.Message
 import dev.blahaj.apollo.client.MessageQuote
@@ -25,6 +27,8 @@ import dev.blahaj.apollo.client.StoryPoll
 import dev.blahaj.apollo.client.StoryMedia
 import dev.blahaj.apollo.client.StoryPollReadResult
 import dev.blahaj.apollo.client.StoryPollResult
+import dev.blahaj.apollo.client.StoryRecipients
+import dev.blahaj.apollo.client.StorySend
 import dev.blahaj.apollo.client.StoryViewer
 import dev.blahaj.apollo.client.UserMention
 import dev.blahaj.apollo.client.UserProfile
@@ -178,6 +182,31 @@ class FakeApolloRepository(
     override suspend fun setBlastsMuted(muted: Boolean): Result<Boolean> = Result.success(muted)
 
     override suspend fun createRoom(members: List<String>): Result<String> = Result.success("r-new")
+
+    override suspend fun previewGroup(link: String): Result<GroupPreview> = Result.success(GroupPreview("Hikers", 4))
+
+    override suspend fun joinGroup(link: String): Result<String?> = Result.success("r-joined")
+
+    override suspend fun groupInviteLink(roomId: String): Result<String> = Result.success("friends://group/code")
+
+    override suspend fun setGroupAccess(roomId: String, access: GroupAccess): Result<Unit> = Result.success(Unit)
+
+    override suspend fun setGroupDetails(roomId: String, name: String?, photoJpeg: ByteArray?, removePhoto: Boolean): Result<Unit> =
+        Result.success(Unit)
+
+    override suspend fun addToGroup(roomId: String, friendId: String): Result<Unit> = Result.success(Unit)
+
+    override suspend fun leaveGroup(roomId: String): Result<Unit> = Result.success(Unit)
+
+    override suspend fun getStoryRecipients(storyId: String, mode: StorySend): Result<StoryRecipients> =
+        Result.success(StoryRecipients(recipients = FakeData.friends.map { it.id }))
+
+    override suspend fun sendStory(storyId: String, mode: StorySend, people: List<String>): Result<StoryRecipients> =
+        Result.success(StoryRecipients(recipients = people, sent = people))
+
+    override suspend fun revokeStoryInvite(storyId: String, person: String): Result<Unit> = Result.success(Unit)
+
+    override suspend fun showStoryOnProfile(storyId: String, show: Boolean): Result<Unit> = Result.success(Unit)
 
     override suspend fun setNote(text: String): Result<Note> =
         Result.success(Note("n-new", FakeData.me.id, text, 0, 0, 0))

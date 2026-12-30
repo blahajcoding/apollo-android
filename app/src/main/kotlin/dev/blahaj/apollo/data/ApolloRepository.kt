@@ -8,17 +8,22 @@ import dev.blahaj.apollo.client.CreateEventOptions
 import dev.blahaj.apollo.client.CreateStoryOptions
 import dev.blahaj.apollo.client.CreateStoryResponse
 import dev.blahaj.apollo.client.DiscoverResponse
+import dev.blahaj.apollo.client.GroupAccess
+import dev.blahaj.apollo.client.GroupPreview
 import dev.blahaj.apollo.client.MeetupEvent
 import dev.blahaj.apollo.client.MessageQuote
 import dev.blahaj.apollo.client.MessageReaction
 import dev.blahaj.apollo.client.Note
 import dev.blahaj.apollo.client.NotificationsHistoryResponse
 import dev.blahaj.apollo.client.ProfileDetailResponse
+import dev.blahaj.apollo.client.Room
 import dev.blahaj.apollo.client.RoomHistoryResponse
 import dev.blahaj.apollo.client.Story
 import dev.blahaj.apollo.client.StoryMedia
 import dev.blahaj.apollo.client.StoryPollReadResult
 import dev.blahaj.apollo.client.StoryPollResult
+import dev.blahaj.apollo.client.StoryRecipients
+import dev.blahaj.apollo.client.StorySend
 import dev.blahaj.apollo.client.StoryViewer
 import dev.blahaj.apollo.client.UserMention
 import dev.blahaj.apollo.client.UserProfile
@@ -66,6 +71,12 @@ interface ApolloRepository {
     fun storyModel(story: Story): Any?
     fun eventModel(event: MeetupEvent): Any?
 
+    /** A story's picture when only its id is known, as in a chat card. */
+    fun storyCardModel(storyId: String): Any? = null
+
+    /** The photo someone gave the group, or null when it has none. */
+    fun groupPhotoModel(room: Room): Any? = null
+
     /** Where to download a chat photo that the server only flags. */
     fun messagePhotoUrl(seq: Long): String? = null
 
@@ -109,6 +120,26 @@ interface ApolloRepository {
 
     suspend fun createRoom(members: List<String>): Result<String>
 
+    /** [link] is a group link or its code. */
+    suspend fun previewGroup(link: String): Result<GroupPreview>
+
+    /** Gives the group's room id, or null when it can't be told which chat it is. */
+    suspend fun joinGroup(link: String): Result<String?>
+
+    /** The link to send to others. Only public groups have one. */
+    suspend fun groupInviteLink(roomId: String): Result<String>
+    suspend fun setGroupAccess(roomId: String, access: GroupAccess): Result<Unit>
+
+    /** An empty name shows the members' names; what is left out stays as it is. */
+    suspend fun setGroupDetails(
+        roomId: String,
+        name: String? = null,
+        photoJpeg: ByteArray? = null,
+        removePhoto: Boolean = false,
+    ): Result<Unit>
+    suspend fun addToGroup(roomId: String, friendId: String): Result<Unit>
+    suspend fun leaveGroup(roomId: String): Result<Unit>
+
     suspend fun setNote(text: String): Result<Note>
     suspend fun deleteNote(noteId: String): Result<Unit>
     suspend fun voteNote(noteId: String, vote: Int): Result<VoteNoteResponse>
@@ -119,6 +150,12 @@ interface ApolloRepository {
     suspend fun setStoryPinned(storyId: String, pinned: Boolean): Result<Unit>
     suspend fun getPollResults(storyId: String): Result<StoryPollReadResult>
     suspend fun votePoll(storyId: String, choice: Int): Result<StoryPollResult>
+    suspend fun getStoryRecipients(storyId: String, mode: StorySend): Result<StoryRecipients>
+    suspend fun sendStory(storyId: String, mode: StorySend, people: List<String>): Result<StoryRecipients>
+    suspend fun revokeStoryInvite(storyId: String, person: String): Result<Unit>
+
+    /** Puts a story I was invited to on my profile, or takes it off. */
+    suspend fun showStoryOnProfile(storyId: String, show: Boolean): Result<Unit>
     suspend fun getStoryViewers(storyId: String): Result<List<StoryViewer>>
     suspend fun getStoryMedia(storyId: String, thumbnailOnly: Boolean = false): Result<StoryMedia>
 

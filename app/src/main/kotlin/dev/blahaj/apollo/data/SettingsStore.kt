@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -20,6 +21,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
 private val Context.apolloDataStore: DataStore<Preferences> by preferencesDataStore(name = "apollo_settings")
+
+data class ChatMarks(val pinned: Set<String> = emptySet(), val unread: Set<String> = emptySet())
 
 class SettingsStore(context: Context, scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)) {
     private val dataStore = context.applicationContext.apolloDataStore
@@ -57,6 +60,30 @@ class SettingsStore(context: Context, scope: CoroutineScope = CoroutineScope(Sup
         dataStore.edit { it[Keys.STORY_SORT] = value.name }
     }
 
+    /** Chats pinned to the top or marked as unread. Apollo has no call for either, so they live on this phone. */
+    val chatMarks: StateFlow<ChatMarks> = dataStore.data
+        .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
+        .map { ChatMarks(it[Keys.PINNED_CHATS].orEmpty(), it[Keys.UNREAD_CHATS].orEmpty()) }
+        .stateIn(scope, SharingStarted.Eagerly, ChatMarks())
+
+    suspend fun setChatPinned(roomId: String, pinned: Boolean) = setMark(Keys.PINNED_CHATS, roomId, pinned)
+
+    suspend fun setChatUnread(roomId: String, unread: Boolean) = setMark(Keys.UNREAD_CHATS, roomId, unread)
+
+    private suspend fun setMark(key: Preferences.Key<Set<String>>, roomId: String, on: Boolean) {
+        dataStore.edit {
+            val now = it[key].orEmpty()
+            if ((roomId in now) != on) it[key] = if (on) now + roomId else now - roomId
+        }
+    }
+
+    suspend fun clearChatMarks() {
+        dataStore.edit {
+            it.remove(Keys.PINNED_CHATS)
+            it.remove(Keys.UNREAD_CHATS)
+        }
+    }
+
     private fun Preferences.toSettings(): AppSettings = AppSettings(
         appearance = this[Keys.APPEARANCE]?.let { runCatching { Appearance.valueOf(it) }.getOrNull() } ?: Appearance.System,
         accent = this[Keys.ACCENT] ?: DEFAULT_ACCENT,
@@ -71,5 +98,7 @@ class SettingsStore(context: Context, scope: CoroutineScope = CoroutineScope(Sup
         val SHOW_SCORES = booleanPreferencesKey("show_scores")
         val STORY_FILTER = stringPreferencesKey("story_filter")
         val STORY_SORT = stringPreferencesKey("story_sort")
+        val PINNED_CHATS = stringSetPreferencesKey("pinned_chats")
+        val UNREAD_CHATS = stringSetPreferencesKey("unread_chats")
     }
 }

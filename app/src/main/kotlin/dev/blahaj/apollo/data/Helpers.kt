@@ -71,6 +71,30 @@ fun roomTitle(room: Room, me: UserProfile?, friends: List<UserProfile>): String 
     return profileName(members, me?.id, friends) ?: "Chat"
 }
 
+/** Messages with the answer to a collaboration invitation filled in, for the person who was invited. */
+internal fun List<Room>.withInvitationAnswer(storyId: String, meId: String?, shown: Boolean): List<Room> = map { room ->
+    room.copy(messages = room.messages.map { message ->
+        val card = message.storyCard
+        if (card == null || !card.isInvitation || message.sender == meId || !card.id.equals(storyId, ignoreCase = true)) {
+            message
+        } else {
+            message.copy(storyCard = card.copy(status = if (shown) CARD_LISTED else CARD_HIDDEN))
+        }
+    })
+}
+
+/** What an invitation's card says once it's answered. */
+const val CARD_LISTED = "listed"
+const val CARD_HIDDEN = "hidden"
+
+/** The other people in a chat, as far as their profiles are known. */
+fun roomPeople(room: Room, meId: String?, friends: List<UserProfile>): List<UserProfile> = room.members
+    .filter { it.id != meId }
+    .mapNotNull { ref -> ref.profile ?: friends.firstOrNull { it.id == ref.id } }
+
+/** Everyone in a group, with you: the server leaves you out of `members`. */
+fun groupSize(room: Room, meId: String?): Int = room.members.count { it.id != meId } + if (room.pastGroup == true) 0 else 1
+
 fun lastMessage(room: Room): Message? = room.messages.maxByOrNull { it.seq }
 
 /** Supporting line under a chat row title. */
@@ -78,6 +102,7 @@ fun roomPreview(room: Room, me: UserProfile?): String {
     if (room.typing.isNotEmpty()) return "typing..."
     val message = lastMessage(room) ?: return "Tap to start chatting"
     if (message.unsent == true) return "Message unsent"
+    if (message.storyCard?.isInvitation == true && message.sender == me?.id) return "You invited them to collaborate"
     val text = message.text
     val body = when {
         !text.isNullOrBlank() -> text.trim()

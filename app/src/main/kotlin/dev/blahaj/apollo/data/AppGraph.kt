@@ -176,6 +176,7 @@ class AppGraph(
         scope.launch(Dispatchers.IO) {
             imageLoader.diskCache?.clear()
         }
+        scope.launch { settings.clearChatMarks() }
         File(appContext.filesDir, "story_drafts").deleteRecursively()
         // Picked covers, avatars and camera shots. The image loader owns its own folder and clears it above.
         val imageCache = imageLoader.diskCache?.directory?.toFile()

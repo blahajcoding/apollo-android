@@ -4,10 +4,12 @@ import dev.blahaj.apollo.client.Note
 import dev.blahaj.apollo.client.Room
 import dev.blahaj.apollo.client.Story
 import dev.blahaj.apollo.client.UserProfile
+import dev.blahaj.apollo.data.ChatMarks
 import dev.blahaj.apollo.data.StoryFilter
 import dev.blahaj.apollo.data.StorySort
 import dev.blahaj.apollo.data.lastMessage
 import dev.blahaj.apollo.data.relativeTime
+import dev.blahaj.apollo.data.roomPeople
 import dev.blahaj.apollo.data.roomPreview
 import dev.blahaj.apollo.data.roomTitle
 import dev.blahaj.apollo.ui.components.RingState
@@ -36,6 +38,9 @@ data class HomeRow(
     val typing: Boolean = false,
     val timeLabel: String? = null,
     val isGroup: Boolean = false,
+    val pinned: Boolean = false,
+    /** Marked as unread here, not by a new message. */
+    val markedUnread: Boolean = false,
 )
 
 fun isOnline(profile: UserProfile?, now: Long): Boolean {
@@ -145,11 +150,13 @@ fun homeChatRows(
     friends: List<UserProfile>,
     me: UserProfile?,
     now: Long,
+    marks: ChatMarks = ChatMarks(),
 ): List<HomeRow> {
     val meId = me?.id
     val roomRows = rooms
         .sortedWith(
-            compareByDescending<Room> { lastMessage(it)?.created?.epochSeconds ?: Long.MIN_VALUE }
+            compareByDescending<Room> { it.id in marks.pinned }
+                .thenByDescending { lastMessage(it)?.created?.epochSeconds ?: Long.MIN_VALUE }
                 .thenBy { it.id },
         )
         .map { room ->
@@ -158,13 +165,7 @@ fun homeChatRows(
             val profile = otherRef?.let { ref ->
                 ref.profile ?: friends.firstOrNull { it.id == ref.id }
             }
-            val people = if (isGroup) {
-                room.members
-                    .filter { it.id != meId }
-                    .mapNotNull { ref -> ref.profile ?: friends.firstOrNull { it.id == ref.id } }
-            } else {
-                emptyList()
-            }
+            val people = if (isGroup) roomPeople(room, meId, friends) else emptyList()
             val message = lastMessage(room)
             HomeRow(
                 key = "room-${room.id}",
@@ -173,11 +174,13 @@ fun homeChatRows(
                 people = people,
                 title = roomTitle(room, me, friends),
                 supporting = roomPreview(room, me),
-                unread = room.unread,
+                unread = room.unread || room.id in marks.unread,
                 online = !isGroup && isOnline(profile, now),
                 typing = room.typing.isNotEmpty(),
                 timeLabel = message?.let { relativeTime(it.created, now) },
                 isGroup = isGroup,
+                pinned = room.id in marks.pinned,
+                markedUnread = room.id in marks.unread,
             )
         }
     val startRows = friends
@@ -221,6 +224,7 @@ fun spokenRelativeTime(epoch: Long, now: Long): String {
 
 fun homeRowDescription(row: HomeRow, now: Long): String {
     val parts = mutableListOf(row.title)
+    if (row.pinned) parts.add("pinned")
     if (row.unread) parts.add("unread")
     parts.add(row.supporting)
     row.room?.let { room ->

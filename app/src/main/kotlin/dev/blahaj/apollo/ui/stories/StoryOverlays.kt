@@ -44,67 +44,37 @@ sealed interface ViewersUi {
 fun OwnStoryMenu(
     pinned: Boolean,
     isPublic: Boolean,
-    hasCollaborators: Boolean,
-    onViewers: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleAudience: () -> Unit,
     onShare: () -> Unit,
     onCollaborators: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Left out where the story isn't open. */
+    onViewers: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val mainCount = 5
+    val items = listOfNotNull(
+        onViewers?.let { Triple("Viewers", R.drawable.ic_visibility, it) },
+        Triple(if (pinned) "Unpin" else "Pin to profile", if (pinned) R.drawable.ic_keep_filled else R.drawable.ic_keep, onTogglePin),
+        Triple(if (isPublic) "Make private" else "Make public", if (isPublic) R.drawable.ic_lock else R.drawable.ic_public, onToggleAudience),
+        Triple("Share story", R.drawable.ic_send, onShare),
+        Triple("Collaborators", R.drawable.ic_group_add, onCollaborators),
+    )
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(MenuDefaults.GroupSpacing),
     ) {
-        MenuDefaults.let {
-            androidx.compose.material3.DropdownMenuGroup(
-                shapes = MenuDefaults.groupShape(0, 2),
-                modifier = Modifier.width(248.dp),
-            ) {
+        androidx.compose.material3.DropdownMenuGroup(
+            shapes = MenuDefaults.groupShape(0, 2),
+            modifier = Modifier.width(248.dp),
+        ) {
+            items.forEachIndexed { index, (label, icon, onClick) ->
                 DropdownMenuItem(
-                    onClick = onViewers,
-                    text = { Text("Viewers") },
-                    shape = MenuDefaults.itemShape(0, mainCount).shape,
-                    leadingIcon = { Icon(painterResource(R.drawable.ic_visibility), contentDescription = null) },
-                )
-                DropdownMenuItem(
-                    onClick = onTogglePin,
-                    text = { Text(if (pinned) "Unpin" else "Pin to profile") },
-                    shape = MenuDefaults.itemShape(1, mainCount).shape,
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(if (pinned) R.drawable.ic_keep_filled else R.drawable.ic_keep),
-                            contentDescription = null,
-                        )
-                    },
-                )
-                DropdownMenuItem(
-                    onClick = onToggleAudience,
-                    text = { Text(if (isPublic) "Make private" else "Make public") },
-                    shape = MenuDefaults.itemShape(2, mainCount).shape,
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(if (isPublic) R.drawable.ic_lock else R.drawable.ic_public),
-                            contentDescription = null,
-                        )
-                    },
-                )
-                DropdownMenuItem(
-                    onClick = onShare,
-                    text = { Text("Share story") },
-                    shape = MenuDefaults.itemShape(3, mainCount).shape,
-                    leadingIcon = { Icon(painterResource(R.drawable.ic_share), contentDescription = null) },
-                    trailingContent = { UnsupportedIcon() },
-                )
-                DropdownMenuItem(
-                    onClick = onCollaborators,
-                    text = { Text("Collaborators") },
-                    shape = MenuDefaults.itemShape(4, mainCount).shape,
-                    leadingIcon = { Icon(painterResource(R.drawable.ic_group_add), contentDescription = null) },
-                    trailingContent = if (hasCollaborators) null else ({ UnsupportedIcon() }),
+                    onClick = onClick,
+                    text = { Text(label) },
+                    shape = MenuDefaults.itemShape(index, items.size).shape,
+                    leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
                 )
             }
         }
@@ -136,8 +106,10 @@ fun OthersStoryMenu(
     onShare: () -> Unit,
     onReport: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Set when the story is on my profile too. */
+    onRemoveFromProfile: (() -> Unit)? = null,
 ) {
-    val count = 3
+    val count = if (onRemoveFromProfile != null) 4 else 3
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(MenuDefaults.GroupSpacing)) {
         androidx.compose.material3.DropdownMenuGroup(
             shapes = MenuDefaults.groupShape(0, 1),
@@ -153,13 +125,20 @@ fun OthersStoryMenu(
                 onClick = onShare,
                 text = { Text("Share story") },
                 shape = MenuDefaults.itemShape(1, count).shape,
-                leadingIcon = { Icon(painterResource(R.drawable.ic_share), contentDescription = null) },
-                trailingContent = { UnsupportedIcon() },
+                leadingIcon = { Icon(painterResource(R.drawable.ic_send), contentDescription = null) },
             )
+            if (onRemoveFromProfile != null) {
+                DropdownMenuItem(
+                    onClick = onRemoveFromProfile,
+                    text = { Text("Remove from my profile") },
+                    shape = MenuDefaults.itemShape(2, count).shape,
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_group_off), contentDescription = null) },
+                )
+            }
             DropdownMenuItem(
                 onClick = onReport,
                 text = { Text("Report profile") },
-                shape = MenuDefaults.itemShape(2, count).shape,
+                shape = MenuDefaults.itemShape(count - 1, count).shape,
                 leadingIcon = { Icon(painterResource(R.drawable.ic_flag), contentDescription = null) },
                 trailingContent = { UnsupportedIcon() },
             )
@@ -245,34 +224,3 @@ fun ViewersSheetContent(
         }
     }
 }
-
-@Composable
-fun CollaboratorsSheetContent(
-    collaborators: List<UserProfile>,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val scheme = MaterialTheme.colorScheme
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(shapes = IconButtonDefaults.shapes(), onClick = onClose) {
-                Icon(painterResource(R.drawable.ic_close), contentDescription = "Close collaborators")
-            }
-            Text(text = "Collaborators", style = MaterialTheme.typography.headlineSmallEmphasized)
-        }
-        Spacer(Modifier.height(Space.m))
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            collaborators.forEachIndexed { index, person ->
-                SegItem(
-                    index = index,
-                    count = collaborators.size,
-                    title = person.name,
-                    supporting = "@${person.username}",
-                    leading = { Avatar(person.id, person.name, 40.dp, revision = person.revision) },
-                    inSheet = true,
-                )
-            }
-        }
-    }
-}
-

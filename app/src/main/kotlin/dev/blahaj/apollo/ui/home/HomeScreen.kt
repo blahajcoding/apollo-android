@@ -79,6 +79,7 @@ import dev.blahaj.apollo.client.Room
 import dev.blahaj.apollo.client.Story
 import dev.blahaj.apollo.client.UserProfile
 import dev.blahaj.apollo.data.ApolloRepository
+import dev.blahaj.apollo.data.ChatMarks
 import dev.blahaj.apollo.data.StoryFilter
 import dev.blahaj.apollo.data.StorySort
 import dev.blahaj.apollo.data.SyncStatus
@@ -90,18 +91,23 @@ import dev.blahaj.apollo.ui.LocalUnsupported
 import dev.blahaj.apollo.ui.components.Avatar
 import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.EmptyState
-import dev.blahaj.apollo.ui.components.GroupAvatar
+import dev.blahaj.apollo.ui.components.RoomAvatar
 import dev.blahaj.apollo.ui.components.OfflineBanner
 import dev.blahaj.apollo.ui.components.SegItem
 import dev.blahaj.apollo.ui.components.UnreadDot
 import dev.blahaj.apollo.ui.components.SkeletonRows
 import dev.blahaj.apollo.ui.components.StoryRingTile
-import dev.blahaj.apollo.ui.components.UnsupportedIcon
+import dev.blahaj.apollo.ui.chat.CLEAR_UNSUPPORTED
+import dev.blahaj.apollo.ui.chat.NOTIFICATIONS_UNSUPPORTED
+import dev.blahaj.apollo.ui.events.ApolloMenuItem
+import dev.blahaj.apollo.ui.events.ApolloMenuPopup
 import dev.blahaj.apollo.ui.nav.Route
 import dev.blahaj.apollo.ui.nav.zoomOrigin
 import dev.blahaj.apollo.ui.notes.NoteComposerController
 import dev.blahaj.apollo.ui.notes.NoteNewSheet
 import dev.blahaj.apollo.ui.notes.NoteViewSheet
+import dev.blahaj.apollo.ui.settings.LocalSettingsStore
+import dev.blahaj.apollo.ui.stories.OwnStoryMenuHost
 import dev.blahaj.apollo.ui.theme.Space
 import dev.blahaj.apollo.ui.theme.WordmarkStyle
 import kotlinx.coroutines.Job
@@ -125,6 +131,11 @@ fun HomeScreen(listState: LazyListState = rememberLazyListState()) {
     var filter by rememberSaveable { mutableStateOf(StoryFilter.All) }
     var sort by rememberSaveable { mutableStateOf(StorySort.Recent) }
     var filterMenuOpen by rememberSaveable { mutableStateOf(false) }
+    val settings = LocalSettingsStore.current
+    val marks = settings?.chatMarks?.collectAsStateWithLifecycle()?.value ?: ChatMarks()
+    var storyMenuOpen by remember { mutableStateOf(false) }
+    // Kept while its dialogs are open, also when a sync reorders or drops the story.
+    var menuStory by remember { mutableStateOf<Story?>(null) }
     var noteToView by rememberSaveable { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     var closeJob by remember { mutableStateOf<Job?>(null) }
@@ -218,8 +229,32 @@ fun HomeScreen(listState: LazyListState = rememberLazyListState()) {
                 )
             }
         },
-        onViewProfile = { profile -> navigator.go(Route.Profile(profile.id)) },
-        onMuteRoom = { unsupported.show("Mute chats", "Muting chats isn't available on Android yet.") },
+        marks = marks,
+        onChatMenu = { action, row ->
+            val room = row.room
+            when (action) {
+                ChatRowAction.ViewProfile -> row.profile?.let { navigator.go(Route.Profile(it.id)) }
+                ChatRowAction.GroupDetails -> room?.let { navigator.go(Route.GroupDetails(it.id)) }
+                ChatRowAction.Pin -> room?.let { scope.launch { settings?.setChatPinned(it.id, !row.pinned) } }
+                ChatRowAction.MarkUnread -> room?.let { scope.launch { settings?.setChatUnread(it.id, !row.markedUnread) } }
+                ChatRowAction.Notifications -> unsupported.show("Notifications", NOTIFICATIONS_UNSUPPORTED)
+                ChatRowAction.ClearChat -> unsupported.show("Clear chat", CLEAR_UNSUPPORTED)
+                ChatRowAction.Block -> unsupported.show(
+                    "Block",
+                    "Blocking isn't available on Android yet. You can block ${row.title} in the iPhone app.",
+                )
+            }
+        },
+        onOwnStoryLongPress = { story ->
+            menuStory = story
+            storyMenuOpen = true
+        },
+        ownStoryMenu = {
+            menuStory?.let { story ->
+                val current = state?.stories?.firstOrNull { it.id == story.id } ?: story
+                OwnStoryMenuHost(current, storyMenuOpen, scope, onDismiss = { storyMenuOpen = false })
+            }
+        },
         onSettings = { navigator.go(Route.Settings) },
         onNotifications = { navigator.go(Route.Notifications) },
         onLeaveNote = {
@@ -279,8 +314,11 @@ fun HomeContent(
     onAddStory: () -> Unit = {},
     onChatClick: (Room) -> Unit = {},
     onFriendClick: (UserProfile) -> Unit = {},
-    onViewProfile: (UserProfile) -> Unit = {},
-    onMuteRoom: (Room) -> Unit = {},
+    marks: ChatMarks = ChatMarks(),
+    onChatMenu: (ChatRowAction, HomeRow) -> Unit = { _, _ -> },
+    onOwnStoryLongPress: (Story) -> Unit = {},
+    /** Opens at your own story. */
+    ownStoryMenu: @Composable () -> Unit = {},
     onSettings: () -> Unit = {},
     onNotifications: () -> Unit = {},
     onLeaveNote: () -> Unit = {},
@@ -288,7 +326,7 @@ fun HomeContent(
     onRetry: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
-    val rows = remember(rooms, friends, me, now) { homeChatRows(rooms, friends, me, now) }
+    val rows = remember(rooms, friends, me, now, marks) { homeChatRows(rooms, friends, me, now, marks) }
     val ownTile = remember(me, stories, notes) { ownHomeTile(me, stories, notes) }
     val otherTiles = remember(stories, notes, friends, me, filter, sort) {
         homeOtherTiles(stories, notes, friends, me?.id, filter, sort)
@@ -452,22 +490,26 @@ fun HomeContent(
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
                                             items(tiles, key = { it.key }) { tile ->
-                                                StoryRingTile(
-                                                    label = tile.label,
-                                                    imageUserId = tile.owner.id,
-                                                    state = tile.state,
-                                                    note = tile.noteText,
-                                                    isMe = tile.isMe,
-                                                    onClick = { onStoryClick(tile) },
-                                                    onNoteClick = if (tile.isMe) {
-                                                        onOwnNoteClick
-                                                    } else {
-                                                        tile.note?.let { note -> { onNoteClick(note) } }
-                                                    },
-                                                    onAdd = onAddStory,
-                                                    modifier = Modifier.zoomOrigin("story-${tile.owner.id}"),
-                                                    revision = tile.owner.revision,
-                                                )
+                                                Box {
+                                                    StoryRingTile(
+                                                        label = tile.label,
+                                                        imageUserId = tile.owner.id,
+                                                        state = tile.state,
+                                                        note = tile.noteText,
+                                                        isMe = tile.isMe,
+                                                        onClick = { onStoryClick(tile) },
+                                                        onLongClick = tile.story?.takeIf { tile.isMe }?.let { { onOwnStoryLongPress(it) } },
+                                                        onNoteClick = if (tile.isMe) {
+                                                            onOwnNoteClick
+                                                        } else {
+                                                            tile.note?.let { note -> { onNoteClick(note) } }
+                                                        },
+                                                        onAdd = onAddStory,
+                                                        modifier = Modifier.zoomOrigin("story-${tile.owner.id}"),
+                                                        revision = tile.owner.revision,
+                                                    )
+                                                    if (tile.isMe) ownStoryMenu()
+                                                }
                                             }
                                         }
                                     }
@@ -501,8 +543,9 @@ fun HomeContent(
                                     now = now,
                                     onChatClick = onChatClick,
                                     onFriendClick = onFriendClick,
-                                    onViewProfile = onViewProfile,
-                                    onMuteRoom = onMuteRoom,
+                                    me = me,
+                                    friends = friends,
+                                    onMenu = { action -> onChatMenu(action, row) },
                                     modifier = Modifier
                                         .animateItem()
                                         .padding(horizontal = 16.dp),
@@ -647,8 +690,9 @@ private fun HomeChatRow(
     now: Long,
     onChatClick: (Room) -> Unit,
     onFriendClick: (UserProfile) -> Unit,
-    onViewProfile: (UserProfile) -> Unit,
-    onMuteRoom: (Room) -> Unit,
+    me: UserProfile?,
+    friends: List<UserProfile>,
+    onMenu: (ChatRowAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -656,7 +700,7 @@ private fun HomeChatRow(
     Box(modifier = modifier.fillMaxWidth()) {
         val leading: @Composable () -> Unit = {
             when {
-                row.isGroup -> GroupAvatar(people = row.people, size = 56.dp)
+                row.isGroup && row.room != null -> RoomAvatar(row.room, me, friends, size = 56.dp)
                 row.profile != null -> Avatar(
                     userId = row.profile.id,
                     name = row.profile.name,
@@ -684,7 +728,19 @@ private fun HomeChatRow(
                         color = scheme.onSurfaceVariant,
                     )
                 }
-                if (row.unread) UnreadDot()
+                if (row.pinned || row.unread) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (row.pinned) {
+                            Icon(
+                                painterResource(R.drawable.ic_keep_filled),
+                                contentDescription = null,
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        if (row.unread) UnreadDot()
+                    }
+                }
             }
         }
         SegItem(
@@ -700,56 +756,53 @@ private fun HomeChatRow(
             onClick = {
                 if (row.room != null) onChatClick(row.room) else row.profile?.let(onFriendClick)
             },
-            onLongClick = if (row.room != null) {
-                {
-                    menuOpen = true
-                }
-            } else {
-                null
-            },
+            onLongClick = { menuOpen = true },
             emphasized = row.unread,
             verified = !row.isGroup && row.profile?.verified == true,
         )
-        DropdownMenuPopup(
+        ApolloMenuPopup(
             expanded = menuOpen,
-            onDismissRequest = { menuOpen = false },
-            popupPositionProvider = MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below),
-        ) {
-            val profile = row.profile
-            val actionCount = if (profile != null) 2 else 1
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-                if (profile != null) {
-                    DropdownMenuItem(
-                        onClick = {
-                            menuOpen = false
-                            onViewProfile(profile)
-                        },
-                        text = { Text("View profile") },
-                        shape = MenuDefaults.itemShape(0, actionCount).shape,
-                        leadingIcon = {
-                            Icon(painterResource(R.drawable.ic_person), contentDescription = null)
-                        },
-                    )
+            onDismiss = { menuOpen = false },
+            groups = chatRowMenu(row).map { group ->
+                group.map { (action, label, icon) ->
+                    ApolloMenuItem(label, onClick = { onMenu(action) }, icon = icon, unsupported = action.unsupported)
                 }
-                val muteIndex = if (profile != null) 1 else 0
-                DropdownMenuItem(
-                    onClick = {
-                        menuOpen = false
-                        row.room?.let(onMuteRoom)
-                    },
-                    text = { Text("Mute ${row.title}") },
-                    shape = MenuDefaults.itemShape(muteIndex, actionCount).shape,
-                    leadingIcon = {
-                        Icon(painterResource(R.drawable.ic_volume_off), contentDescription = null)
-                    },
-                    trailingContent = { UnsupportedIcon() },
-                    colors = MenuDefaults.itemColors(
-                        textColor = scheme.onSurfaceVariant,
-                        leadingIconColor = scheme.onSurfaceVariant,
-                        trailingIconColor = scheme.onSurfaceVariant,
-                    ),
-                )
-            }
-        }
+            },
+        )
     }
+}
+
+/** Long press on a chat, in the iPhone app's order. */
+enum class ChatRowAction(val unsupported: Boolean = false) {
+    ViewProfile,
+    GroupDetails,
+    Pin,
+    Notifications(unsupported = true),
+    MarkUnread,
+    ClearChat(unsupported = true),
+    Block(unsupported = true),
+}
+
+internal fun chatRowMenu(row: HomeRow): List<List<Triple<ChatRowAction, String, Int>>> {
+    val about = when {
+        row.isGroup -> Triple(ChatRowAction.GroupDetails, "Group details", R.drawable.ic_group)
+        row.profile != null -> Triple(ChatRowAction.ViewProfile, "View profile", R.drawable.ic_person)
+        else -> null
+    }
+    if (row.room == null) return listOf(listOfNotNull(about))
+    val main = listOfNotNull(
+        about,
+        Triple(ChatRowAction.Pin, if (row.pinned) "Unpin" else "Pin", if (row.pinned) R.drawable.ic_keep_filled else R.drawable.ic_keep),
+        Triple(ChatRowAction.Notifications, "Notifications", R.drawable.ic_notifications),
+        when {
+            row.markedUnread -> Triple(ChatRowAction.MarkUnread, "Mark as read", R.drawable.ic_mark_chat_read)
+            row.unread -> null
+            else -> Triple(ChatRowAction.MarkUnread, "Mark as unread", R.drawable.ic_mark_chat_unread)
+        },
+    )
+    val last = listOfNotNull(
+        Triple(ChatRowAction.ClearChat, "Clear chat", R.drawable.ic_delete),
+        Triple(ChatRowAction.Block, "Block user", R.drawable.ic_block).takeIf { !row.isGroup },
+    )
+    return listOf(main, last)
 }

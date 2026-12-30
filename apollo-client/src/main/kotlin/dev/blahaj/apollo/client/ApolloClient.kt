@@ -37,6 +37,9 @@ private const val CONFLICT_MESSAGE =
 
 private val NUMERIC_DATE_REGEX = Regex("^\\d+(\\.\\d+)?$")
 
+/** Apollo's limit of invitations to collaborate on one story. */
+const val MAX_COLLABORATORS = 10
+
 class ApolloClient(
     token: String? = null,
     val baseUrl: String = DEFAULT_APOLLO_BASE_URL,
@@ -571,6 +574,134 @@ class ApolloClient(
             throw IllegalStateException("GET /stories/$normalizedId/viewers returned an invalid payload.", e)
         }
     }
+
+    /** Who can get this story, and who already has it. */
+    suspend fun getStoryRecipients(storyId: String, mode: StorySend): StoryRecipients {
+        requireValidStoryId(storyId, "getStoryRecipients")
+        val path = "/stories/${encodeUriComponent(storyId.lowercase())}/recipients"
+        return postForRecipients(path, buildJsonObject { put("mode", mode.wire) })
+    }
+
+    /** Sends the story to each person as a chat message. An invitation also asks them to show it on their profile. */
+    suspend fun sendStory(storyId: String, mode: StorySend, people: List<String>): StoryRecipients {
+        requireValidStoryId(storyId, "sendStory")
+        val ids = people.map { it.lowercase() }.distinct()
+        require(ids.isNotEmpty()) { "Choose at least one person." }
+        require(mode != StorySend.Invite || ids.size <= MAX_COLLABORATORS) { "You can invite up to $MAX_COLLABORATORS people." }
+        val path = "/stories/${encodeUriComponent(storyId.lowercase())}/share"
+        return postForRecipients(path, buildJsonObject {
+            put("mode", mode.wire)
+            put("recipients", kotlinx.serialization.json.buildJsonArray { for (id in ids) add(id) })
+        })
+    }
+
+    private suspend fun postForRecipients(path: String, body: JsonObject): StoryRecipients {
+        val res = transport.requestJson("POST", path, body = body)
+        return try {
+            val reply = parseElement(res.body) as JsonObject
+            require("recipients" in reply && "sent" in reply)
+            decodeTolerant(StoryRecipients.serializer(), reply)
+        } catch (e: Exception) {
+            throw IllegalStateException("POST $path returned an invalid payload.", e)
+        }
+    }
+
+    /** Takes back an invitation to collaborate. The message about it stays in the chat. */
+    suspend fun revokeStoryInvite(storyId: String, person: String) =
+        respondToStory(storyId, buildJsonObject {
+            put("action", "revoke")
+            put("person", person.lowercase())
+        })
+
+    /** Answers an invitation: [show] the story on my profile, or take it off again. */
+    suspend fun showStoryOnProfile(storyId: String, show: Boolean) =
+        respondToStory(storyId, buildJsonObject { put("action", if (show) "join" else "hide") })
+
+    private suspend fun respondToStory(storyId: String, body: JsonObject) {
+        requireValidStoryId(storyId, "respondToStory")
+        postAndCheck("/stories/${encodeUriComponent(storyId.lowercase())}/response", body)
+    }
+
+    /** For calls where success is all that matters; what the server says besides that is only noted. */
+    private suspend fun postAndCheck(path: String, body: JsonObject): ApiReply? {
+        val res = transport.requestJson("POST", path, body = body)
+        val reply = runCatching { parseElement(res.body) }.getOrNull() as? JsonObject ?: return null
+        return runCatching { decodeTolerant(ApiReply.serializer(), reply) }.getOrNull()
+    }
+
+    private fun groupPath(roomId: String, action: String): String {
+        require(roomId.isNotBlank() && roomId != "." && roomId != "..") { "A group needs a valid id." }
+        return "/rooms/${encodeUriComponent(roomId.lowercase())}/$action"
+    }
+
+    private fun inviteCode(linkOrCode: String): JsonObject {
+        val code = requireNotNull(groupInviteCode(linkOrCode)) { GROUP_LINK_HELP }
+        return buildJsonObject { put("code", code) }
+    }
+
+    suspend fun previewGroup(linkOrCode: String): GroupPreview {
+        val res = transport.requestJson("POST", "/groups/preview", body = inviteCode(linkOrCode))
+        return try {
+            decodeTolerant(GroupPreview.serializer(), parseElement(res.body) as JsonObject)
+        } catch (e: Exception) {
+            throw IllegalStateException("POST /groups/preview returned an invalid payload.", e)
+        }
+    }
+
+    /** Returns the group's room id, or null when the server doesn't name it. */
+    suspend fun joinGroup(linkOrCode: String): String? =
+        postAndCheck("/groups/join", inviteCode(linkOrCode))?.let { it.id ?: it.roomID }
+
+    /** Only open groups have a link. */
+    suspend fun getGroupInvite(roomId: String): GroupInvite {
+        val path = groupPath(roomId, "invite")
+        val res = transport.requestJson("GET", path)
+        return try {
+            val invite = decodeTolerant(GroupInvite.serializer(), parseElement(res.body) as JsonObject)
+            invite.also { require(it.code != null || it.link != null) }
+        } catch (e: Exception) {
+            throw IllegalStateException("GET $path returned an invalid payload.", e)
+        }
+    }
+
+    /** Only the creator can do this. [revision] is the group's current one, so nobody overwrites a change they haven't seen. */
+    suspend fun setGroupAccess(roomId: String, access: GroupAccess, revision: Long) {
+        postAndCheck(groupPath(roomId, "access"), buildJsonObject {
+            put("mode", access.wire)
+            put("revision", revision)
+        })
+    }
+
+    /** Only the creator can do this. An empty name shows the members' names; a field left out stays as it is. */
+    suspend fun setGroupDetails(
+        roomId: String,
+        revision: Long,
+        name: String? = null,
+        photoJpeg: ByteArray? = null,
+        removePhoto: Boolean = false,
+    ) {
+        require(name == null || name.length <= GROUP_NAME_MAX) { "Use $GROUP_NAME_MAX characters or fewer." }
+        require(photoJpeg == null || !removePhoto) { "Choose a new photo or remove it, not both." }
+        postAndCheck(groupPath(roomId, "details"), buildJsonObject {
+            put("revision", revision)
+            name?.let { put("name", it) }
+            photoJpeg?.let { put("photo", Base64.getEncoder().encodeToString(it)) }
+            if (removePhoto) put("removePhoto", true)
+        })
+    }
+
+    /** Works in open groups only, one friend at a time. */
+    suspend fun addToGroup(roomId: String, friendId: String) {
+        require(friendId.isNotBlank()) { "Choose a friend." }
+        postAndCheck(groupPath(roomId, "add"), buildJsonObject { put("friend", friendId.lowercase()) })
+    }
+
+    suspend fun leaveGroup(roomId: String) {
+        postAndCheck(groupPath(roomId, "leave"), buildJsonObject { })
+    }
+
+    fun groupPhotoUrl(roomId: String, picture: String): String =
+        "${baseUrl.removeSuffix("/")}${groupPath(roomId, "photo")}?v=${encodeUriComponent(picture)}"
 
     suspend fun listEvents(forceRefresh: Boolean = false): List<MeetupEvent> =
         ensureState(forceRefresh = forceRefresh).events

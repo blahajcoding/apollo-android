@@ -3,6 +3,7 @@ package dev.blahaj.apollo.ui.compose_story
 import dev.blahaj.apollo.client.CreateStoryOptions
 import dev.blahaj.apollo.client.Story
 import dev.blahaj.apollo.client.StoryPollInput
+import dev.blahaj.apollo.client.StorySend
 import dev.blahaj.apollo.data.ApolloRepository
 import java.util.Base64
 import kotlinx.coroutines.CancellationException
@@ -63,13 +64,30 @@ object StoryPoster {
             repo.refresh()
             val arrived = myStories(repo).firstOrNull { it.id !in earlier.knownIds }
             if (arrived != null) {
-                val sameContent = earlier.draft.copy(isPublic = draft.isPublic) == draft
+                val sameContent = earlier.draft.copy(isPublic = draft.isPublic, collaborators = draft.collaborators) == draft
                 return withAudience(repo, arrived.id, arrived.public, draft.isPublic).map { Posted(it, olderVersion = !sameContent) }
             }
         }
         var shownPublic: Boolean? = null
         val id = post(repo, draft, onAudience = { shownPublic = it }, bakeJpeg = bakeJpeg).getOrElse { return Result.failure(it) }
         return withAudience(repo, id, shownPublic ?: draft.isPublic, draft.isPublic).map { Posted(it) }
+    }
+
+    /**
+     * Invites the draft's collaborators to the posted story; Apollo takes invitations only for a story that exists. Returns what to tell
+     * the user when someone wasn't invited.
+     */
+    suspend fun inviteCollaborators(repo: ApolloRepository, storyId: String, draft: StoryDraft): String? {
+        if (draft.collaborators.isEmpty()) return null
+        val failed = "Your story is posted, but the invitations weren't sent. Hold your story to invite people."
+        val open = repo.getStoryRecipients(storyId, StorySend.Invite).getOrElse { return failed }
+        val eligible = open.recipients.mapTo(HashSet()) { it.lowercase() }
+        val sent = open.sent.mapTo(HashSet()) { it.lowercase() }
+        val wanted = draft.collaborators.filter { it.lowercase() !in sent }
+        val people = wanted.filter { it.lowercase() in eligible }
+        if (people.isNotEmpty()) repo.sendStory(storyId, StorySend.Invite, people).getOrElse { return failed }
+        val left = wanted.size - people.size
+        return if (left == 0) null else "Your story is posted. $left of the people you chose can't be invited."
     }
 
     private suspend fun withAudience(repo: ApolloRepository, id: String, actual: Boolean, wanted: Boolean): Result<String> {

@@ -69,6 +69,8 @@ data class StoryDraft(
     val song: DraftSong? = null,
     val isPublic: Boolean = false,
     val layout: DraftLayout? = null,
+    /** Friends to invite as collaborators once the story is up. */
+    val collaborators: List<String> = emptyList(),
 )
 
 const val BACKGROUND_FILL = "fill"

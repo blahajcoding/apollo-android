@@ -24,6 +24,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,6 +50,9 @@ import dev.blahaj.apollo.ui.UnsupportedHandler
 import dev.blahaj.apollo.ui.auth.OnboardingScreen
 import dev.blahaj.apollo.ui.auth.SignInScreen
 import dev.blahaj.apollo.ui.chat.ChatScreen
+import dev.blahaj.apollo.ui.chat.EditGroupScreen
+import dev.blahaj.apollo.ui.chat.GroupDetailsScreen
+import dev.blahaj.apollo.ui.chat.JoinGroupSheet
 import dev.blahaj.apollo.ui.components.AppSnackbarHost
 import dev.blahaj.apollo.ui.components.AppToolbar
 import dev.blahaj.apollo.ui.components.CenterLoading
@@ -92,6 +96,8 @@ fun AppRoot(
     onRedirectConsumed: () -> Unit = {},
     profileLink: String? = null,
     onProfileLinkConsumed: () -> Unit = {},
+    groupLink: String? = null,
+    onGroupLinkConsumed: () -> Unit = {},
 ) {
     val settings by graph.settings.settings.collectAsState()
     val systemDark = isSystemInDarkTheme()
@@ -129,6 +135,8 @@ fun AppRoot(
                         onRedirectConsumed = onRedirectConsumed,
                         profileLink = profileLink,
                         onProfileLinkConsumed = onProfileLinkConsumed,
+                        groupLink = groupLink,
+                        onGroupLinkConsumed = onGroupLinkConsumed,
                     )
                 }
             }
@@ -144,6 +152,8 @@ private fun SignedInApp(
     onRedirectConsumed: () -> Unit,
     profileLink: String?,
     onProfileLinkConsumed: () -> Unit,
+    groupLink: String?,
+    onGroupLinkConsumed: () -> Unit,
 ) {
     val me by repo.me.collectAsState()
     val appState by repo.state.collectAsState()
@@ -183,7 +193,15 @@ private fun SignedInApp(
     }
 
     CompositionLocalProvider(LocalRepo provides repo) {
-        SignedInNav(graph = graph, repo = repo, me = profile, profileLink = profileLink, onProfileLinkConsumed = onProfileLinkConsumed)
+        SignedInNav(
+            graph = graph,
+            repo = repo,
+            me = profile,
+            profileLink = profileLink,
+            onProfileLinkConsumed = onProfileLinkConsumed,
+            groupLink = groupLink,
+            onGroupLinkConsumed = onGroupLinkConsumed,
+        )
     }
 }
 
@@ -194,6 +212,8 @@ private fun SignedInNav(
     me: dev.blahaj.apollo.client.UserProfile,
     profileLink: String?,
     onProfileLinkConsumed: () -> Unit,
+    groupLink: String?,
+    onGroupLinkConsumed: () -> Unit,
 ) {
     val appState by repo.state.collectAsState()
     val backStack = rememberNavBackStack(Route.Main)
@@ -251,7 +271,8 @@ private fun SignedInNav(
         else -> Unit
     }
 
-    val chatsUnread = appState?.rooms?.count { it.unread } ?: 0
+    val marks by graph.settings.chatMarks.collectAsState()
+    val chatsUnread = appState?.rooms?.count { it.unread || it.id in marks.unread } ?: 0
     val requests = appState?.incoming?.size ?: 0
 
     CompositionLocalProvider(
@@ -310,6 +331,8 @@ private fun SignedInNav(
                         }
                     }
                     is Route.Chat -> ChatScreen(route.roomId, route.seq)
+                    is Route.GroupDetails -> GroupDetailsScreen(route.roomId)
+                    is Route.EditGroup -> EditGroupScreen(route.roomId)
                     Route.Notifications -> NotificationsScreen()
                     is Route.EventDetail -> EventDetailScreen(route.eventId)
                     is Route.Calendar -> CalendarScreen(route.epochDay)
@@ -335,6 +358,7 @@ private fun SignedInNav(
                     .padding(start = 16.dp, end = 16.dp, bottom = 96.dp),
             )
         }
+        if (groupLink != null) key(groupLink) { JoinGroupSheet(groupLink, onDismiss = onGroupLinkConsumed) }
         val pending = unsupported
         if (pending != null) {
             UnsupportedSheet(

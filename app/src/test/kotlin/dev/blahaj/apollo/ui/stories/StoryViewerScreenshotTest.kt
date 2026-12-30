@@ -162,7 +162,6 @@ class StoryViewerScreenshotTest : ScreenshotTest() {
                     OwnStoryMenu(
                         pinned = true,
                         isPublic = true,
-                        hasCollaborators = false,
                         onViewers = {},
                         onTogglePin = {},
                         onToggleAudience = {},

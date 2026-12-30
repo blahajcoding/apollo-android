@@ -1,5 +1,16 @@
 package dev.blahaj.apollo.ui.chat
 
+import dev.blahaj.apollo.ui.stories.StoryViewerSource
+import dev.blahaj.apollo.ui.settings.LocalSettingsStore
+import dev.blahaj.apollo.ui.nav.PageBackHandler
+import dev.blahaj.apollo.ui.components.SearchField
+import dev.blahaj.apollo.ui.components.RoomAvatar
+import dev.blahaj.apollo.data.groupSize
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.layout.statusBarsPadding
 import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -139,7 +150,6 @@ import dev.blahaj.apollo.ui.components.CenterLoading
 import dev.blahaj.apollo.ui.components.ConfirmDialog
 import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.EmptyState
-import dev.blahaj.apollo.ui.components.GroupAvatar
 import dev.blahaj.apollo.ui.components.LabeledField
 import dev.blahaj.apollo.ui.components.OfflineBanner
 import dev.blahaj.apollo.ui.components.UnsupportedIcon
@@ -161,9 +171,16 @@ data class ChatUiState(
     val unsendConfirmSeq: Long? = null,
     val highlightSeq: Long? = null,
     val showNewMessages: Boolean = false,
+    val search: ChatSearchUi? = null,
+    /** The invitation whose answer is on its way. */
+    val answeringSeq: Long? = null,
 )
 
-enum class ChatMenuAction { ViewProfile, NewEvent, Mute, Report, Block }
+enum class ChatMenuAction { ViewProfile, GroupDetails, Search, NewEvent, Mute, Report, Block, LeaveGroup, ClearChat }
+
+private const val SEARCH_PAGES = 5
+internal const val CLEAR_UNSUPPORTED = "Clearing a chat isn't available on Android yet. You can clear it in the iPhone app."
+private const val BLOCK_MEMBER_UNSUPPORTED = "Blocking isn't available on Android yet. You can block a member in the iPhone app."
 
 private data class PhotoDraft(val bytes: ByteArray)
 
@@ -244,6 +261,14 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     var removeFriendDialog by remember { mutableStateOf(false) }
     val reactionOverrides = remember(roomId) { mutableStateMapOf<Long, List<MessageReaction>>() }
     var lastSeenCount by remember(roomId) { mutableStateOf(-1) }
+    var searchQuery by rememberSaveable(roomId) { mutableStateOf<String?>(null) }
+    var searchPosition by rememberSaveable(roomId) { mutableStateOf(0) }
+    var searchLoading by remember(roomId) { mutableStateOf(false) }
+    var askLeave by remember(roomId) { mutableStateOf(false) }
+    var leaving by remember(roomId) { mutableStateOf(false) }
+    var answeringSeq by remember(roomId) { mutableStateOf<Long?>(null) }
+    var openingCard by remember(roomId) { mutableStateOf(false) }
+    val marks = LocalSettingsStore.current
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -266,6 +291,8 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     DisposableEffect(roomId) {
         onDispose { ActiveChatRoom.release(repo, roomId) }
     }
+    // Opening a chat reads it, also when it was only marked as unread here.
+    LaunchedEffect(roomId, marks) { marks?.setChatUnread(roomId, false) }
 
     val room = state?.rooms?.firstOrNull { it.id == roomId }
     val pending = pendingMap[roomId].orEmpty()
@@ -322,6 +349,74 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
                 onSuccess = {},
                 onFailure = { failure -> historyError = failure.userMessage() },
             )
+        }
+    }
+
+    val searchMatches = remember(messages, searchQuery) { searchMessages(messages, searchQuery.orEmpty()) }
+
+    fun searchOlder() {
+        if (searchPosition < searchMatches.lastIndex) {
+            searchPosition++
+            return
+        }
+        if (searchLoading) return
+        searchLoading = true
+        scope.launch {
+            val query = searchQuery.orEmpty()
+            val known = searchMatches.size
+            for (page in 1..SEARCH_PAGES) {
+                val before = repo.state.value?.rooms?.firstOrNull { it.id == roomId } ?: break
+                val oldest = before.messages.minOfOrNull { it.seq }
+                if (before.hasEarlier != true || oldest == null || searchQuery != query) break
+                val failure = repo.getRoomHistory(roomId, before = oldest).exceptionOrNull()
+                if (failure != null) {
+                    snackbar.show(failure.userMessage())
+                    break
+                }
+                val after = repo.state.value?.rooms?.firstOrNull { it.id == roomId }?.messages.orEmpty()
+                if (searchMessages(after, query).size > known) {
+                    if (known > 0 && searchQuery == query) searchPosition = known
+                    break
+                }
+            }
+            searchLoading = false
+        }
+    }
+
+    fun openCard(message: Message) {
+        val card = message.storyCard ?: return
+        if (openingCard) return
+        if (card.isGone) {
+            snackbar.show("This story is no longer available.")
+            return
+        }
+        openingCard = true
+        scope.launch {
+            val story = findCardStory(repo, card, message.sender)
+            openingCard = false
+            if (story == null) {
+                snackbar.show("Couldn't open this story. It may have ended.")
+            } else {
+                val source = "card-${story.id}"
+                StoryViewerSource.put(source, listOf(story))
+                navigator.go(Route.StoryViewer(authorId = story.author, storyId = story.id, source = source))
+            }
+        }
+    }
+
+    fun answerInvitation(message: Message, show: Boolean) {
+        val storyId = message.storyCard?.id ?: return
+        if (answeringSeq != null) return
+        answeringSeq = message.seq
+        scope.launch {
+            repo.showStoryOnProfile(storyId, show).fold(
+                onSuccess = {
+                    val done = if (show) "The story is on your profile" else "Removed from your profile"
+                    snackbar.show(if (repo.isDemo) "$done (demo)" else done)
+                },
+                onFailure = { snackbar.show(it.userMessage()) },
+            )
+            answeringSeq = null
         }
     }
 
@@ -438,7 +533,7 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
 
     if (room == null) {
         // A chat that was just created may not be in the synced list yet.
-        if (!checked) {
+        if (!checked || leaving) {
             Surface(modifier = Modifier.fillMaxSize()) { CenterLoading(Modifier.fillMaxSize()) }
             return
         }
@@ -455,15 +550,27 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         return
     }
 
+    val search = searchQuery?.let { query ->
+        ChatSearchUi(
+            query = query,
+            matches = searchMatches,
+            position = searchPosition.coerceIn(0, maxOf(0, searchMatches.lastIndex)),
+            loading = searchLoading,
+            canLookBack = hasEarlier,
+        )
+    }
     val ui = ChatUiState(
         input = input,
         attachMenuOpen = attachMenuOpen,
         selectedSeq = selectedSeq,
         replyToSeq = replyToSeq,
         unsendConfirmSeq = unsendConfirmSeq,
-        highlightSeq = highlightSeq,
+        highlightSeq = search?.current ?: highlightSeq,
         showNewMessages = showNewMessages,
+        search = search,
+        answeringSeq = answeringSeq,
     )
+    PageBackHandler(enabled = search != null) { searchQuery = null }
 
     ChatContent(
         room = room,
@@ -503,13 +610,22 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         onMoreMenuAction = { action ->
             when (action) {
                 ChatMenuAction.ViewProfile -> otherId?.let { navigator.go(Route.Profile(it)) }
+                ChatMenuAction.GroupDetails -> navigator.go(Route.GroupDetails(roomId))
+                ChatMenuAction.Search -> {
+                    searchPosition = 0
+                    searchQuery = ""
+                }
+                ChatMenuAction.LeaveGroup -> askLeave = true
+                ChatMenuAction.ClearChat -> unsupported.show("Clear chat", CLEAR_UNSUPPORTED)
                 ChatMenuAction.NewEvent -> navigator.go(Route.NewEvent(invitee = otherId))
-                ChatMenuAction.Mute -> unsupported.show("Mute chats", "Muting chats isn't available on Android yet.")
+                ChatMenuAction.Mute -> unsupported.show("Notifications", NOTIFICATIONS_UNSUPPORTED)
                 ChatMenuAction.Report -> unsupported.show(
                     "Report messages",
                     "Reports can't be sent from Android yet. To reach Apollo's review team, report this message in the iPhone app.",
                 )
-                ChatMenuAction.Block -> {
+                ChatMenuAction.Block -> if (room.group != null) {
+                    unsupported.show("Block member", BLOCK_MEMBER_UNSUPPORTED)
+                } else {
                     val isFriend = otherId != null && state?.friends?.any { it.id == otherId } == true
                     unsupported.show(
                         "Block",
@@ -565,8 +681,26 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
             scope.launch { listState.animateScrollToItem(0) }
         },
         onRetry = { scope.launch { repo.refresh() } },
+        onOpenGroup = { navigator.go(Route.GroupDetails(roomId)) },
+        onOpenCard = ::openCard,
+        onAnswerInvitation = ::answerInvitation,
+        onSearch = {
+            searchPosition = 0
+            searchQuery = it
+        },
+        onSearchOlder = ::searchOlder,
+        onSearchNewer = { if (searchPosition > 0) searchPosition-- },
+        onSearchClose = { searchQuery = null },
     )
 
+    if (askLeave) {
+        LeaveGroupDialog(
+            room = room,
+            title = roomTitle(room, currentMe, state?.friends.orEmpty()),
+            onLeaving = { leaving = it },
+            onDismiss = { askLeave = false },
+        )
+    }
     photoDraft?.let { draft ->
         PhotoPreviewSheet(
             draft = draft,
@@ -729,8 +863,17 @@ fun ChatContent(
     onLoadEarlier: () -> Unit = {},
     onShowNewMessages: () -> Unit = {},
     onRetry: () -> Unit = {},
+    onOpenGroup: () -> Unit = {},
+    onOpenCard: (Message) -> Unit = {},
+    onAnswerInvitation: (Message, Boolean) -> Unit = { _, _ -> },
+    onSearch: (String) -> Unit = {},
+    onSearchOlder: () -> Unit = {},
+    onSearchNewer: () -> Unit = {},
+    onSearchClose: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
+    val repo = LocalRepo.current
+    val stories = repo.state.collectAsStateWithLifecycle().value?.stories.orEmpty()
     val isGroup = room.group != null || room.members.count { it.id != me.id } > 1
     val otherRef = room.members.firstOrNull { it.id != me.id }
     val otherProfile = otherRef?.let { ref ->
@@ -739,7 +882,7 @@ fun ChatContent(
     val title = roomTitle(room, me, friends)
     val subtitle = when {
         room.typing.isNotEmpty() -> "typing..."
-        isGroup -> "Group"
+        isGroup -> peopleCount(groupSize(room, me.id))
         otherProfile != null && isOnlineProfile(otherProfile, now) -> "Active now"
         otherProfile != null -> "@${otherProfile.username}"
         else -> ""
@@ -769,6 +912,10 @@ fun ChatContent(
         modifier = Modifier.fillMaxSize(),
         containerColor = scheme.surface,
         topBar = {
+            if (ui.search != null) {
+                ChatSearchBar(ui.search, onSearch, onSearchOlder, onSearchNewer, onSearchClose)
+                return@Scaffold
+            }
             ChatTopBar(
                 eyeMe = me,
                 friendList = friends,
@@ -781,6 +928,7 @@ fun ChatContent(
                 isDemo = isDemo,
                 onBack = onBack,
                 onOpenProfile = onOpenProfile,
+                onOpenGroup = onOpenGroup,
                 onMoreMenuAction = onMoreMenuAction,
             )
         },
@@ -833,8 +981,20 @@ fun ChatContent(
                                         position = item.position,
                                         hasOlder = nextOlder is ChatItem.MessageItem || nextOlder is ChatItem.PendingItem,
                                     )
+                                    val card = message.storyCard?.let { card ->
+                                        val story = stories.firstOrNull { it.id.equals(card.id, ignoreCase = true) }
+                                        StoryCardUi(
+                                            card = card,
+                                            text = storyCardText(card, item.mine, toGroup = isGroup),
+                                            model = if (story != null) repo.storyModel(story) else card.id?.let(repo::storyCardModel),
+                                            previewText = story?.let { it.text ?: it.poll?.question },
+                                            offer = invitationOffer(card, item.mine, now),
+                                            answering = ui.answeringSeq == message.seq,
+                                        )
+                                    }
                                     ChatMessageRow(
-                                        spec = bubbleSpecFor(message, reactions, photoUrl = LocalRepo.current.messagePhotoUrl(message.seq)).copy(
+                                        spec = bubbleSpecFor(message, reactions, photoUrl = repo.messagePhotoUrl(message.seq)).copy(
+                                            card = card,
                                             replySenderName = message.reply?.let {
                                                 resolveFullName(it.sender, me, friends, room)
                                             },
@@ -853,7 +1013,10 @@ fun ChatContent(
                                         status = if (item.mine && revIndex == 0) BubbleStatus.Sent else null,
                                         gapBefore = gapBefore,
                                         onLongPress = { onLongPressMessage(message) },
-                                        onTap = { if (ui.selectedSeq != null) onDismissSelection() },
+                                        onTap = {
+                                            if (ui.selectedSeq != null) onDismissSelection() else if (card != null) onOpenCard(message)
+                                        },
+                                        onAnswerInvitation = { show -> onAnswerInvitation(message, show) },
                                         onQuoteClick = onQuoteClick,
                                         onReactionClick = { emoji -> onReact(message.seq, emoji) },
                                         onReact = { emoji -> onReact(message.seq, emoji) },
@@ -945,7 +1108,9 @@ fun ChatContent(
                     }
                 }
             }
-            if (!room.canSend) {
+            if (ui.search != null) {
+                Spacer(Modifier.navigationBarsPadding())
+            } else if (!room.canSend) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -954,7 +1119,11 @@ fun ChatContent(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "You can't message this person right now.",
+                        text = when {
+                            room.pastGroup == true -> "You're no longer in this group."
+                            isGroup -> "You can't message this group right now."
+                            else -> "You can't message this person right now."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -1054,6 +1223,7 @@ private fun ChatTopBar(
     isDemo: Boolean,
     onBack: () -> Unit,
     onOpenProfile: (String) -> Unit,
+    onOpenGroup: () -> Unit,
     onMoreMenuAction: (ChatMenuAction) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1071,9 +1241,10 @@ private fun ChatTopBar(
             Row(
                 modifier = Modifier
                     .clickable(
-                        enabled = !isGroup && otherProfile != null,
+                        enabled = isGroup || otherProfile != null,
+                        onClickLabel = if (isGroup) "Group details" else "View profile",
                         role = Role.Button,
-                        onClick = { otherProfile?.let { onOpenProfile(it.id) } },
+                        onClick = { if (isGroup) onOpenGroup() else otherProfile?.let { onOpenProfile(it.id) } },
                     ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1085,10 +1256,7 @@ private fun ChatTopBar(
                         revision = otherProfile.revision,
                     )
                 } else {
-                    val people = room.members
-                        .filter { it.id != eyeMe.id }
-                        .mapNotNull { ref -> ref.profile ?: friendList.firstOrNull { it.id == ref.id } }
-                    GroupAvatar(people = people, size = 40.dp)
+                    RoomAvatar(room = room, me = eyeMe, friends = friendList, size = 40.dp)
                 }
                 Spacer(Modifier.width(10.dp))
                 Column {
@@ -1125,6 +1293,7 @@ private fun ChatTopBar(
                     popupPositionProvider = MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below),
                 ) {
                     ChatOverflowMenu(
+                        isGroup = isGroup,
                         onAction = { action ->
                             moreOpen = false
                             onMoreMenuAction(action)
@@ -1140,58 +1309,98 @@ private fun ChatTopBar(
     )
 }
 
+private data class ChatMenuItem(val action: ChatMenuAction, val label: String, val icon: Int, val unsupported: Boolean = false, val destructive: Boolean = false)
+
+private val DirectChatMenu = listOf(
+    listOf(
+        ChatMenuItem(ChatMenuAction.ViewProfile, "View profile", R.drawable.ic_person),
+        ChatMenuItem(ChatMenuAction.Search, "Search messages", R.drawable.ic_search),
+        ChatMenuItem(ChatMenuAction.NewEvent, "New event", R.drawable.ic_calendar_add_on),
+    ),
+    listOf(
+        ChatMenuItem(ChatMenuAction.Mute, "Notifications", R.drawable.ic_notifications, unsupported = true),
+        ChatMenuItem(ChatMenuAction.Report, "Report", R.drawable.ic_flag, unsupported = true),
+    ),
+    listOf(
+        ChatMenuItem(ChatMenuAction.ClearChat, "Clear chat", R.drawable.ic_delete, unsupported = true),
+        ChatMenuItem(ChatMenuAction.Block, "Block", R.drawable.ic_block, unsupported = true),
+    ),
+)
+
+private val GroupChatMenu = listOf(
+    listOf(
+        ChatMenuItem(ChatMenuAction.Search, "Search messages", R.drawable.ic_search),
+        ChatMenuItem(ChatMenuAction.Mute, "Notifications", R.drawable.ic_notifications, unsupported = true),
+        ChatMenuItem(ChatMenuAction.GroupDetails, "Group details", R.drawable.ic_group),
+    ),
+    listOf(
+        ChatMenuItem(ChatMenuAction.Block, "Block member", R.drawable.ic_block, unsupported = true),
+        ChatMenuItem(ChatMenuAction.LeaveGroup, "Leave group", R.drawable.ic_logout, destructive = true),
+        ChatMenuItem(ChatMenuAction.ClearChat, "Clear chat", R.drawable.ic_delete, unsupported = true),
+    ),
+)
+
 @Composable
-private fun ChatOverflowMenu(onAction: (ChatMenuAction) -> Unit) {
+private fun ChatOverflowMenu(isGroup: Boolean, onAction: (ChatMenuAction) -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val unsupportedColors = MenuDefaults.itemColors(
-        textColor = scheme.onSurfaceVariant,
-        leadingIconColor = scheme.onSurfaceVariant,
-        trailingIconColor = scheme.onSurfaceVariant,
-    )
-    Column {
-        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 3)) {
-            DropdownMenuItem(
-                onClick = { onAction(ChatMenuAction.ViewProfile) },
-                text = { Text("View profile") },
-                shape = MenuDefaults.itemShape(0, 2).shape,
-                leadingIcon = { Icon(painterResource(R.drawable.ic_person), contentDescription = null) },
-            )
-            DropdownMenuItem(
-                onClick = { onAction(ChatMenuAction.NewEvent) },
-                text = { Text("New event") },
-                shape = MenuDefaults.itemShape(1, 2).shape,
-                leadingIcon = { Icon(painterResource(R.drawable.ic_calendar_add_on), contentDescription = null) },
-            )
+    val groups = if (isGroup) GroupChatMenu else DirectChatMenu
+    Column(verticalArrangement = Arrangement.spacedBy(MenuDefaults.GroupSpacing)) {
+        groups.forEachIndexed { groupIndex, items ->
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(groupIndex, groups.size)) {
+                items.forEachIndexed { index, item ->
+                    val color = when {
+                        item.destructive -> scheme.error
+                        item.unsupported -> scheme.onSurfaceVariant
+                        else -> scheme.onSurface
+                    }
+                    DropdownMenuItem(
+                        onClick = { onAction(item.action) },
+                        text = { Text(item.label) },
+                        shape = MenuDefaults.itemShape(index, items.size).shape,
+                        leadingIcon = { Icon(painterResource(item.icon), contentDescription = null) },
+                        trailingContent = if (item.unsupported) ({ UnsupportedIcon() }) else null,
+                        colors = MenuDefaults.itemColors(textColor = color, leadingIconColor = color, trailingIconColor = color),
+                    )
+                }
+            }
         }
-        Spacer(Modifier.height(MenuDefaults.GroupSpacing))
-        DropdownMenuGroup(shapes = MenuDefaults.groupShape(1, 3)) {
-            DropdownMenuItem(
-                onClick = { onAction(ChatMenuAction.Mute) },
-                text = { Text("Mute") },
-                shape = MenuDefaults.itemShape(0, 2).shape,
-                leadingIcon = { Icon(painterResource(R.drawable.ic_volume_off), contentDescription = null) },
-                trailingContent = { UnsupportedIcon() },
-                colors = unsupportedColors,
+    }
+}
+
+@Composable
+private fun ChatSearchBar(
+    search: ChatSearchUi,
+    onSearch: (String) -> Unit,
+    onOlder: () -> Unit,
+    onNewer: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Column(modifier = Modifier.background(scheme.surface).statusBarsPadding().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SearchField(
+                value = search.query,
+                onValueChange = onSearch,
+                placeholder = "Search messages",
+                modifier = Modifier.weight(1f).focusRequester(focus),
             )
-            DropdownMenuItem(
-                onClick = { onAction(ChatMenuAction.Report) },
-                text = { Text("Report") },
-                shape = MenuDefaults.itemShape(1, 2).shape,
-                leadingIcon = { Icon(painterResource(R.drawable.ic_flag), contentDescription = null) },
-                trailingContent = { UnsupportedIcon() },
-                colors = unsupportedColors,
-            )
+            TextButton(onClick = onClose, shapes = ButtonDefaults.shapes()) { Text("Done") }
         }
-        Spacer(Modifier.height(MenuDefaults.GroupSpacing))
-        DropdownMenuGroup(shapes = MenuDefaults.groupShape(2, 3)) {
-            DropdownMenuItem(
-                onClick = { onAction(ChatMenuAction.Block) },
-                text = { Text("Block") },
-                shape = MenuDefaults.itemShape(0, 1).shape,
-                leadingIcon = { Icon(painterResource(R.drawable.ic_block), contentDescription = null) },
-                trailingContent = { UnsupportedIcon() },
-                colors = unsupportedColors,
+        Row(modifier = Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = search.status,
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f).padding(start = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
             )
+            IconButton(onClick = onOlder, enabled = search.canGoOlder, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(R.drawable.ic_keyboard_arrow_up), contentDescription = "Older match")
+            }
+            IconButton(onClick = onNewer, enabled = search.canGoNewer, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(R.drawable.ic_keyboard_arrow_down), contentDescription = "Newer match")
+            }
         }
     }
 }
@@ -1221,10 +1430,7 @@ private fun ChatEmptyState(
                 revision = otherProfile.revision,
             )
         } else {
-            val people = room.members
-                .filter { it.id != me.id }
-                .mapNotNull { ref -> ref.profile ?: friends.firstOrNull { it.id == ref.id } }
-            GroupAvatar(people = people, size = 96.dp)
+            RoomAvatar(room = room, me = me, friends = friends, size = 96.dp)
         }
         Spacer(Modifier.height(16.dp))
         Text(
@@ -1282,6 +1488,7 @@ private data class BubbleSpec(
     val replySenderName: String? = null,
     val reactions: List<MessageReaction> = emptyList(),
     val photoSource: ChatPhotoSource? = null,
+    val card: StoryCardUi? = null,
 )
 
 private fun bubbleSpecFor(message: Message, reactions: List<MessageReaction>, photoUrl: String? = null): BubbleSpec = BubbleSpec(
@@ -1343,6 +1550,7 @@ private fun ChatMessageRow(
     onCopy: () -> Unit,
     onUnsend: () -> Unit,
     onReport: () -> Unit,
+    onAnswerInvitation: (Boolean) -> Unit,
 ) {
     if (spec.unsent) {
         Box(
@@ -1386,6 +1594,7 @@ private fun ChatMessageRow(
         onUnsend = onUnsend,
         onReport = onReport,
         onDelete = null,
+        onAnswerInvitation = onAnswerInvitation,
     )
 }
 
@@ -1468,6 +1677,7 @@ private fun ChatBubbleLayout(
     onReport: () -> Unit,
     onRetry: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    onAnswerInvitation: (Boolean) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
@@ -1536,7 +1746,11 @@ private fun ChatBubbleLayout(
                             }
                             .combinedClickable(
                                 enabled = onLongPress != null,
-                                onClickLabel = if (onLongPress != null) "Message actions" else null,
+                                onClickLabel = when {
+                                    spec.card != null && !spec.card.card.isGone -> "Open story"
+                                    onLongPress != null -> "Message actions"
+                                    else -> null
+                                },
                                 role = Role.Button,
                                 onLongClickLabel = if (onLongPress != null) "Open message actions" else null,
                                 onLongClick = onLongPress?.let {
@@ -1569,6 +1783,7 @@ private fun ChatBubbleLayout(
                             mine = mine,
                             highlighted = highlighted,
                             onQuoteClick = onQuoteClick,
+                            onAnswerInvitation = onAnswerInvitation,
                         )
                     }
                     if (spec.reactions.isNotEmpty()) {
@@ -1627,6 +1842,7 @@ private fun bubbleDescription(
     val parts = mutableListOf(senderName)
     spec.time?.let { parts.add(it) }
     if (!spec.blast) Unit
+    spec.card?.text?.let { return (parts + listOfNotNull(it.title, it.subtitle)).joinToString(", ") }
     val body = spec.text?.trim()?.takeIf { it.isNotEmpty() } ?: run {
         val kind = mediaKindFor(
             image = spec.image,
@@ -1652,6 +1868,7 @@ private fun BubbleContent(
     mine: Boolean,
     highlighted: Boolean,
     onQuoteClick: (Long) -> Unit,
+    onAnswerInvitation: (Boolean) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val contentColor = when {
@@ -1692,6 +1909,11 @@ private fun BubbleContent(
                 onClick = { onQuoteClick(quote.seq) },
             )
             Spacer(Modifier.height(6.dp))
+        }
+        if (spec.card != null) {
+            // The card says what the message's own text says.
+            StoryCardContent(spec.card, contentColor, onAnswerInvitation)
+            return@Column
         }
         val mediaKind = mediaKindFor(
             image = spec.image,

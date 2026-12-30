@@ -17,6 +17,7 @@ import dev.blahaj.apollo.client.PersonRef
 import dev.blahaj.apollo.client.ProfilePrivacy
 import dev.blahaj.apollo.client.Room
 import dev.blahaj.apollo.client.Story
+import dev.blahaj.apollo.client.StoryCard
 import dev.blahaj.apollo.client.StoryPoll
 import dev.blahaj.apollo.client.StoryViewer
 import dev.blahaj.apollo.client.UserProfile
@@ -81,6 +82,7 @@ internal fun buildDemoSeed(now: Long): DemoSeed {
         reactions: List<MessageReaction> = emptyList(),
         reply: MessageQuote? = null,
         unsent: Boolean = false,
+        storyCard: StoryCard? = null,
     ) = Message(
         seq = seq++,
         sender = sender,
@@ -95,6 +97,7 @@ internal fun buildDemoSeed(now: Long): DemoSeed {
         reactions = reactions,
         reply = reply,
         unsent = if (unsent) true else null,
+        storyCard = storyCard,
     )
 
     fun dmMessages(other: UserProfile, unread: Int, lastMinutesAgo: Long, builder: () -> List<Message>): Room {
@@ -145,6 +148,10 @@ internal fun buildDemoSeed(now: Long): DemoSeed {
         msg("user-jonas", 380, "Trail route for Sunday is ready."),
         msg("user-me", 370, "How long is it?"),
         msg("user-jonas", 360, "About 12k, mostly flat."),
+        msg(
+            "user-jonas", 97, "Invited you to collaborate on a story",
+            storyCard = StoryCard("tag", "story-jonas-1", "pending", "public", now + 16 * 3600),
+        ),
         msg("user-me", 95, "See you at 7."),
     )
 
@@ -154,6 +161,8 @@ internal fun buildDemoSeed(now: Long): DemoSeed {
     )
 
     val priyaMessages = listOf(
+        msg("user-me", 540, "Shared a story", storyCard = StoryCard("share", "story-me-1", "sent", "public", now + 20 * 3600)),
+        msg("user-priya", 530, "Shared a story", storyCard = StoryCard("share")),
         msg("user-priya", 520, "Slides are almost done."),
         msg("user-priya", 500, "Sending the slides tonight."),
     )
