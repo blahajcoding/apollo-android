@@ -284,9 +284,7 @@ fun NotificationsContent(
     val pullState = rememberPullToRefreshState()
 
     Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize(),
         containerColor = scheme.surface,
         topBar = {
             ApolloTopBar(
@@ -351,7 +349,9 @@ fun NotificationsContent(
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .nestedScroll(scrollBehavior.nestedScrollConnection),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                             contentPadding = PaddingValues(bottom = 24.dp + navBottom),
                         ) {

@@ -161,9 +161,7 @@ fun EventsContent(
     val sections = splitEvents(state.events, state.meId)
 
     Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize(),
         containerColor = scheme.surface,
         topBar = {
             ApolloTopBar(
@@ -222,7 +220,9 @@ fun EventsContent(
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(if (fontScale >= 2f) 1 else 2),
                         state = gridState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(scrollBehavior.nestedScrollConnection),
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = 16.dp,
