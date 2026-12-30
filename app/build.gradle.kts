@@ -1,8 +1,17 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.roborazzi)
+}
+// The release key lives outside the project. Without it, release builds come out unsigned.
+val signing = Properties().apply {
+    val text = providers.fileContents(
+        layout.projectDirectory.file(System.getProperty("user.home") + "/.android/apollo-android/signing.properties"),
+    ).asText.orNull
+    if (text != null) load(text.reader())
 }
 android {
     namespace = "dev.blahaj.apollo"
@@ -14,8 +23,19 @@ android {
         versionCode = 1
         versionName = "0.1.0"
     }
+    if (!signing.isEmpty) {
+        signingConfigs.create("release") {
+            storeFile = file(signing.getProperty("storeFile"))
+            storePassword = signing.getProperty("storePassword")
+            keyAlias = signing.getProperty("keyAlias")
+            keyPassword = signing.getProperty("keyPassword")
+        }
+    }
     buildTypes {
-        release { isMinifyEnabled = false }
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
