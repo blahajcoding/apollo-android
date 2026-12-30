@@ -377,6 +377,8 @@ data class AppState(
     val collaborationInvites: Boolean? = null,
     val storyReshares: Boolean? = null,
     val accountVerified: Boolean? = null,
+    val accountApolloAffiliated: Boolean? = null,
+    val sharedUpvotes: Boolean? = null,
     val lastAttended: JsonElement? = null,
     val musicEnabled: Boolean? = null,
 )
@@ -449,9 +451,11 @@ data class SendMessageOptions(
     val autoRead: Boolean? = null,
     val requestReceipts: Boolean? = null,
     val photo: String? = null,
-    val snap: Boolean? = null,
+    /** Base64-encoded JPEG view-once photo attachment (mutually exclusive with photo/gifID). */
+    val snap: String? = null,
     val gifID: String? = null,
-    val reply: MessageQuote? = null,
+    /** Seq of the message being replied to (actual wire key: replyTo). */
+    val replyTo: Long? = null,
     val mentions: List<UserMention>? = null,
 )
 
@@ -582,4 +586,55 @@ data class StoryMedia(
 
 data class GetStoryMediaOptions(
     val thumbnailOnly: Boolean = false,
+)
+
+data class EditEventOptions(
+    val eventId: String,
+    /** Current event revision (required by the server to avoid overwriting concurrent changes). */
+    val revision: Long,
+    val title: String,
+    val location: String,
+    /** Unix epoch seconds (Long), ISO-8601 String, or java.util.Date. */
+    val date: Any,
+    /** Server requires "public" or "private" on edit. */
+    val visibility: String,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    /** Optional replacement base64-encoded JPEG cover photo. */
+    val photo: String? = null,
+    val removePhoto: Boolean? = null,
+    val invitees: List<String>? = null,
+    val clientID: String? = null,
+)
+
+data class MessagePhoto(
+    val data: ByteArray,
+    val contentType: String,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is MessagePhoto) return false
+        return data.contentEquals(other.data) && contentType == other.contentType
+    }
+
+    override fun hashCode(): Int = 31 * data.contentHashCode() + contentType.hashCode()
+}
+
+@Serializable
+data class PhoneStatus(
+    val available: Boolean = false,
+    val verified: Boolean = false,
+)
+
+@Serializable
+data class PhoneMatchResponse(
+    @Serializable(with = LenientUserProfiles::class) val matches: List<UserProfile> = emptyList(),
+    @Serializable(with = LenientUserProfiles::class) val people: List<UserProfile> = emptyList(),
+)
+
+val REPORT_REASONS: List<String> = listOf(
+    "Spam",
+    "Inappropriate content",
+    "Harassment",
+    "Other",
 )

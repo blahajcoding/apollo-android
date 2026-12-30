@@ -365,21 +365,23 @@ class ApolloClientTest {
             client.sendMessage("r-1")
             fail("expected validation error")
         } catch (e: IllegalArgumentException) {
-            assertTrue(e.message.orEmpty().contains("at least one of text, photo, or gifID"))
+            assertTrue(e.message.orEmpty().contains("at least one of text, photo, snap, or gifID"))
         }
         assertEquals(0, server.requestCount)
 
         val seq = client.sendMessage(
             "R-1",
             photoJpeg = byteArrayOf(1, 2, 3),
-            snap = true,
+            replyTo = 55L,
             clientId = "cid-2",
         )
         assertEquals(102L, seq)
         val request = server.takeRequest()
         val body = request.jsonObject()
         assertEquals("AQID", body.stringField("photo"))
-        assertEquals(true, body.boolField("snap"))
+        assertEquals(55.0, body.numberField("replyTo"))
+        assertNull(body["reply"])
+        assertNull(body["snap"])
         assertNull(body.stringField("text"))
 
         server.enqueue(jsonResponse("""{"seq":103}"""))
