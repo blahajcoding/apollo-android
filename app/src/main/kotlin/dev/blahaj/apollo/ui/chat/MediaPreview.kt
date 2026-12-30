@@ -1,6 +1,7 @@
 package dev.blahaj.apollo.ui.chat
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -59,6 +60,8 @@ import dev.blahaj.apollo.client.MAX_CHAT_VIDEO_BYTES
 import dev.blahaj.apollo.client.MAX_CHAT_VIDEO_SECONDS
 import dev.blahaj.apollo.data.Outgoing
 import dev.blahaj.apollo.data.Photos
+import dev.blahaj.apollo.data.PreparedVideo
+import dev.blahaj.apollo.data.VideoSource
 import dev.blahaj.apollo.data.VideoToSend
 import dev.blahaj.apollo.ui.components.ApolloSheet
 import dev.blahaj.apollo.ui.components.CenterLoading
@@ -91,6 +94,8 @@ class MediaDraft(val picture: ByteArray, val video: Video? = null) {
 /** Null when it can't be read. */
 internal suspend fun readMedia(context: Context, tools: VideoTools, uri: Uri): MediaDraft? {
     if (context.contentResolver.getType(uri)?.startsWith("video/") != true) return encodeChatPhoto(context, uri)?.let { MediaDraft(it) }
+    // It is converted when its turn comes, which may be after this screen, or even the app, was closed.
+    runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     val source = uri.toString()
     val info = tools.info(context, source) ?: return null
     val still = tools.picture(context, source, 0, 1080, exact = true) ?: return null
@@ -106,14 +111,24 @@ internal fun outgoingMedia(context: Context, tools: VideoTools, media: List<Medi
     val alone = words.takeIf { media.size == 1 }
     val items = media.map { item ->
         val video = item.video ?: return@map Outgoing(text = alone, photoJpeg = item.picture, snap = viewOnce.takeIf { it })
-        val export = VideoExport(video.clip, video.info, MAX_CHAT_VIDEO_SECONDS, MAX_CHAT_VIDEO_BYTES)
+        val source = VideoSource(video.source, video.startMs, video.endMs, video.info.durationMs, video.info.width, video.info.height)
         Outgoing(
             text = alone,
-            video = VideoToSend((video.endMs - video.startMs) / 1000.0, item.picture) { tools.export(context.applicationContext, export) },
+            video = VideoToSend((video.endMs - video.startMs) / 1000.0, item.picture, source) { exportChatVideo(context.applicationContext, tools, source) },
         )
     }
     return if (words != null && media.size > 1) items + Outgoing(text = words) else items
 }
+
+internal suspend fun exportChatVideo(context: Context, tools: VideoTools, source: VideoSource): PreparedVideo = tools.export(
+    context,
+    VideoExport(
+        clip = VideoClip(source.uri, source.startMs, source.endMs),
+        info = VideoInfo(source.durationMs, source.width, source.height),
+        maxSeconds = MAX_CHAT_VIDEO_SECONDS,
+        maxBytes = MAX_CHAT_VIDEO_BYTES,
+    ),
+)
 
 /** Everything that was picked, before it is sent. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

@@ -54,6 +54,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -112,6 +113,8 @@ class LiveApolloRepository(
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
     private val onUnauthorized: suspend () -> Unit = {},
     autoStart: Boolean = true,
+    override val sending: Sending = Sending(),
+    private val outbox: Outbox? = null,
 ) : ApolloRepository {
     override val isDemo: Boolean = false
     private val _me = MutableStateFlow<UserProfile?>(null)
@@ -140,7 +143,39 @@ class LiveApolloRepository(
     private var foregroundJob: Job? = null
 
     init {
+        if (outbox != null) this.scope.launch(Dispatchers.IO) { keepOutbox(outbox) }
         if (autoStart) startPolling()
+    }
+
+    /** Brings back what an earlier run of the app didn't get to send, then keeps the disk up to date. */
+    private suspend fun keepOutbox(outbox: Outbox) {
+        val now = clock()
+        val old = outbox.load().map {
+            // Nobody expects yesterday's message to go out by itself.
+            if (it.state == PendingStatus.Sending && now - it.createdAt > RESUME_WITHIN_S) it.copy(state = PendingStatus.Failed("Not sent yet")) else it
+        }
+        if (old.isNotEmpty()) {
+            _pending.update { map -> (old + map.values.flatten()).distinctBy { it.clientId }.groupBy { it.roomId } }
+            scope.launch { resume(old.filter { it.state == PendingStatus.Sending }) }
+        }
+        _pending.collect { map -> outbox.sync(map.values.flatten()) }
+    }
+
+    private suspend fun resume(messages: List<PendingMessage>) {
+        // First see what did arrive.
+        _sync.first { it is SyncStatus.Idle && _state.value != null }
+        _state.value?.let(::dropDeliveredPending)
+        for (together in messages.groupBy { it.batch ?: it.clientId }.values) {
+            val left = together.filter { isPending(it) }
+            if (left.isNotEmpty()) send(left)
+        }
+    }
+
+    private fun isPending(message: PendingMessage): Boolean =
+        _pending.value[message.roomId].orEmpty().any { it.clientId == message.clientId }
+
+    override fun launchSending(block: suspend CoroutineScope.() -> Unit) {
+        scope.launch(Dispatchers.Main.immediate, block = block)
     }
 
     fun startPolling() {
@@ -160,6 +195,7 @@ class LiveApolloRepository(
 
     override fun close() {
         job.cancel()
+        outbox?.close()
         client.token = null
         loopJob = null
         foregroundJob = null
@@ -419,7 +455,24 @@ class LiveApolloRepository(
             )
         }
         waiting.forEach(::addPending)
-        return inRepositoryScope { deliverInOrder(waiting) }
+        return inRepositoryScope { send(waiting) }
+    }
+
+    /** Sends messages of one chat, one after the other, also when the app is closed meanwhile. */
+    private suspend fun send(messages: List<PendingMessage>): Result<Unit> = sending.during(sendingItem(messages)) {
+        deliverInOrder(messages).onFailure { sending.notSent(NotSent.ToChat(messages.first().roomId)) }
+    }
+
+    private fun sendingItem(messages: List<PendingMessage>): SendingItem {
+        val media = messages.filter { it.photoJpeg != null || it.video != null || it.voice != null }
+        val only = media.singleOrNull()
+        return when {
+            media.size > 1 -> SendingItem("Sending ${media.size} photos and videos", large = true)
+            only?.video != null -> SendingItem("Sending a video", large = true)
+            only?.voice != null -> SendingItem("Sending a voice message")
+            only != null -> SendingItem("Sending a photo")
+            else -> SendingItem("Sending a message")
+        }
     }
 
     private suspend fun deliverInOrder(waiting: List<PendingMessage>): Result<Unit> {
@@ -439,7 +492,11 @@ class LiveApolloRepository(
     override suspend fun getVoice(seq: Long): Result<ByteArray> = apiCall { client.getVoiceMessage(seq) }
 
     // Runs in the repository scope: leaving the chat screen must not cancel a send halfway.
-    private suspend fun deliverPending(pending: PendingMessage): Result<Long?> = inRepositoryScope { deliver(pending) }
+    private suspend fun deliverPending(pending: PendingMessage): Result<Long?> = inRepositoryScope {
+        sending.during(sendingItem(listOf(pending))) {
+            deliver(pending).onFailure { sending.notSent(NotSent.ToChat(pending.roomId)) }
+        }
+    }
 
     private suspend fun <T> inRepositoryScope(send: suspend () -> Result<T>): Result<T> = try {
         scope.async { send() }.await()
@@ -448,22 +505,31 @@ class LiveApolloRepository(
         Result.failure(IllegalStateException("You signed out before this was sent."))
     }
 
+    private suspend fun upload(pending: PendingMessage): Result<Long?> = apiCall {
+        if (pending.voice != null) client.sendVoiceMessage(pending.roomId, pending.voice, pending.clientId)
+        else if (pending.video != null) {
+            val ready = pending.video.prepared()
+            client.sendVideoMessage(pending.roomId, ready.mp4, ready.preview, pending.text, pending.clientId)
+        } else client.sendMessage(
+            roomId = pending.roomId,
+            text = pending.text,
+            photoJpeg = pending.photoJpeg,
+            snap = pending.snap,
+            gifId = pending.gifId,
+            reply = pending.reply,
+            mentions = pending.mentions,
+            clientId = pending.clientId,
+        )
+    }
+
     private suspend fun deliver(pending: PendingMessage): Result<Long?> {
-        val result = apiCall {
-            if (pending.voice != null) client.sendVoiceMessage(pending.roomId, pending.voice, pending.clientId)
-            else if (pending.video != null) {
-                val ready = pending.video.prepared()
-                client.sendVideoMessage(pending.roomId, ready.mp4, ready.preview, pending.text, pending.clientId)
-            } else client.sendMessage(
-                roomId = pending.roomId,
-                text = pending.text,
-                photoJpeg = pending.photoJpeg,
-                snap = pending.snap,
-                gifId = pending.gifId,
-                reply = pending.reply,
-                mentions = pending.mentions,
-                clientId = pending.clientId,
-            )
+        var result = upload(pending)
+        var tries = 0
+        while (result.isFailure && sending.waitToTryAgain(result.exceptionOrNull(), tries++)) {
+            // Only the answer may have been lost; then the message shows up here and is no longer pending.
+            forceRefresh()
+            if (!isPending(pending)) return Result.success(null)
+            result = upload(pending)
         }
         return result.fold(
             onSuccess = { seq ->
@@ -495,7 +561,7 @@ class LiveApolloRepository(
             if (together.any { it.state == PendingStatus.Sending }) return Result.failure(IllegalStateException("Message is already sending."))
             val again = together.map { it.copy(state = PendingStatus.Sending) }
             again.forEach { retrying -> updatePending(roomId, retrying.clientId) { retrying } }
-            return inRepositoryScope { deliverInOrder(again) }.map { null }
+            return inRepositoryScope { send(again) }.map { null }
         }
         val retrying = pending.copy(state = PendingStatus.Sending)
         updatePending(roomId, clientId) { retrying }
@@ -811,5 +877,6 @@ class LiveApolloRepository(
         const val MAX_BACKOFF_MS = 60_000L
         private const val REFRESH_WAIT_MS = 2_500L
         private const val WAITS_BEHIND = "Waiting for the one before it"
+        private const val RESUME_WITHIN_S = 24 * 60 * 60L
     }
 }

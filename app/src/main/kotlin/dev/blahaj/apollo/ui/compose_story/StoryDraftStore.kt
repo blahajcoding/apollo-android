@@ -78,9 +78,22 @@ class StoryDraftStore(directory: File) {
         }
     }
 
+    /** Marks a draft whose posting was started and hasn't succeeded, so it can be offered again after a restart. */
+    fun setUnsent(id: String, unsent: Boolean) {
+        val mark = File(draftsDir, "${safe(id)}.unsent")
+        if (unsent) runCatching { draftsDir.mkdirs(); mark.createNewFile() } else mark.delete()
+    }
+
+    /** The newest such draft. */
+    fun unsent(): String? = draftsDir.listFiles { file -> file.name.endsWith(".unsent") }.orEmpty()
+        .sortedByDescending { it.lastModified() }
+        .map { it.name.removeSuffix(".unsent") }
+        .firstOrNull { load(it) != null }
+
     /** Removes the draft and its cached media files (only files this store created). */
     fun delete(draft: StoryDraft) {
         draftFile(draft.id).delete()
+        setUnsent(draft.id, false)
         deleteIfOwned(draft.backgroundImagePath)
         deleteIfOwned(draft.video?.source?.takeIf { it.startsWith("file:") }?.let { android.net.Uri.parse(it).path })
         draft.layers.forEach { layer -> deleteIfOwned(layer.imagePath) }
@@ -110,9 +123,10 @@ class StoryDraftStore(directory: File) {
     }
 
     private fun draftFile(id: String): File {
-        val safe = id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
-        return File(draftsDir, "$safe.json")
+        return File(draftsDir, "${safe(id)}.json")
     }
+
+    private fun safe(id: String) = id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
 
     private companion object {
         const val DRAFT_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000

@@ -22,6 +22,7 @@ class ApolloApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         // Field names and types only, never contents. Set before the first request.
         if (BuildConfig.DEBUG) ShapeLog.listener = { Log.i("ApolloShape", it) }
+        SendingService.channels(this)
         graph = AppGraph.get(this)
     }
 }

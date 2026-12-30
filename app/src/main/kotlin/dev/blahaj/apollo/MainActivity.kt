@@ -11,6 +11,7 @@ import dev.blahaj.apollo.client.GoogleAuth
 import dev.blahaj.apollo.data.groupLinkCode
 import dev.blahaj.apollo.data.profileLinkUserId
 import dev.blahaj.apollo.ui.nav.AppRoot
+import dev.blahaj.apollo.ui.nav.Route
 import java.security.MessageDigest
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -22,6 +23,9 @@ class MainActivity : ComponentActivity() {
 
     /** The code in an opened group link, kept the same way. */
     private val groupLinks = MutableStateFlow<String?>(null)
+
+    /** Where a tapped notification leads. */
+    private val openRoutes = MutableStateFlow<Route?>(null)
     private var lastHandledRedirect: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,11 +35,15 @@ class MainActivity : ComponentActivity() {
         val graph = (application as ApolloApp).graph
         offerRedirect(intent)
         // After a restart, Android hands over the same link again; it was already opened.
-        if (savedInstanceState == null) offerAppLink(intent)
+        if (savedInstanceState == null) {
+            offerAppLink(intent)
+            offerNotification(intent)
+        }
         setContent {
             val redirect by redirectUrls.collectAsState()
             val profileLink by profileLinks.collectAsState()
             val groupLink by groupLinks.collectAsState()
+            val openRoute by openRoutes.collectAsState()
             AppRoot(
                 graph = graph,
                 redirectUrl = redirect,
@@ -44,6 +52,8 @@ class MainActivity : ComponentActivity() {
                 onProfileLinkConsumed = { profileLinks.value = null },
                 groupLink = groupLink,
                 onGroupLinkConsumed = { groupLinks.value = null },
+                openRoute = openRoute,
+                onRouteOpened = { openRoutes.value = null },
             )
         }
     }
@@ -53,6 +63,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         offerRedirect(intent)
         offerAppLink(intent)
+        offerNotification(intent)
     }
 
     override fun onStart() {
@@ -80,6 +91,12 @@ class MainActivity : ComponentActivity() {
         if (fingerprint == lastHandledRedirect) return
         lastHandledRedirect = fingerprint
         redirectUrls.value = url
+    }
+
+    private fun offerNotification(intent: Intent) {
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        intent.getStringExtra(SendingService.EXTRA_CHAT)?.let { openRoutes.value = Route.Chat(it) }
+        intent.getStringExtra(SendingService.EXTRA_STORY)?.let { openRoutes.value = Route.PhotoEditor(it) }
     }
 
     private fun offerAppLink(intent: Intent?) {

@@ -1,7 +1,11 @@
 package dev.blahaj.apollo.ui.nav
 
-import dev.blahaj.apollo.ui.video.ChatVideoScreen
+import android.Manifest
+import android.content.Context
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -33,8 +37,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation3.runtime.rememberNavBackStack
+import dev.blahaj.apollo.SendingService
 import dev.blahaj.apollo.data.ApolloRepository
 import dev.blahaj.apollo.data.AppGraph
 import dev.blahaj.apollo.data.Appearance
@@ -61,6 +71,8 @@ import dev.blahaj.apollo.ui.components.OfflineBanner
 import dev.blahaj.apollo.ui.components.UnsupportedSheet
 import dev.blahaj.apollo.ui.compose_story.CameraScreen
 import dev.blahaj.apollo.ui.compose_story.PhotoEditorScreen
+import dev.blahaj.apollo.ui.compose_story.StoryDraftStore
+import dev.blahaj.apollo.ui.compose_story.StoryPosts
 import dev.blahaj.apollo.ui.compose_story.TextStoryScreen
 import dev.blahaj.apollo.ui.events.CalendarScreen
 import dev.blahaj.apollo.ui.events.EventDetailScreen
@@ -81,7 +93,11 @@ import dev.blahaj.apollo.ui.stories.StoryViewerScreen
 import dev.blahaj.apollo.ui.theme.ApolloAccent
 import dev.blahaj.apollo.ui.theme.ApolloTheme
 import dev.blahaj.apollo.ui.theme.SystemBarIcons
+import dev.blahaj.apollo.ui.video.ChatVideoScreen
+import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class UnsupportedRequest(
     val feature: String,
@@ -99,6 +115,8 @@ fun AppRoot(
     onProfileLinkConsumed: () -> Unit = {},
     groupLink: String? = null,
     onGroupLinkConsumed: () -> Unit = {},
+    openRoute: Route? = null,
+    onRouteOpened: () -> Unit = {},
 ) {
     val settings by graph.settings.settings.collectAsState()
     val systemDark = isSystemInDarkTheme()
@@ -138,6 +156,8 @@ fun AppRoot(
                         onProfileLinkConsumed = onProfileLinkConsumed,
                         groupLink = groupLink,
                         onGroupLinkConsumed = onGroupLinkConsumed,
+                        openRoute = openRoute,
+                        onRouteOpened = onRouteOpened,
                     )
                 }
             }
@@ -155,6 +175,8 @@ private fun SignedInApp(
     onProfileLinkConsumed: () -> Unit,
     groupLink: String?,
     onGroupLinkConsumed: () -> Unit,
+    openRoute: Route?,
+    onRouteOpened: () -> Unit,
 ) {
     val me by repo.me.collectAsState()
     val needsProfile by repo.needsProfile.collectAsState()
@@ -206,6 +228,8 @@ private fun SignedInApp(
             onProfileLinkConsumed = onProfileLinkConsumed,
             groupLink = groupLink,
             onGroupLinkConsumed = onGroupLinkConsumed,
+            openRoute = openRoute,
+            onRouteOpened = onRouteOpened,
         )
     }
 }
@@ -219,6 +243,8 @@ private fun SignedInNav(
     onProfileLinkConsumed: () -> Unit,
     groupLink: String?,
     onGroupLinkConsumed: () -> Unit,
+    openRoute: Route?,
+    onRouteOpened: () -> Unit,
 ) {
     val appState by repo.state.collectAsState()
     val backStack = rememberNavBackStack(Route.Main)
@@ -270,6 +296,14 @@ private fun SignedInNav(
         if (userId == me.id) navigator.selectTab(Tab.You) else navigator.go(Route.Profile(userId))
         onProfileLinkConsumed()
     }
+
+    LaunchedEffect(openRoute) {
+        navigator.go(openRoute ?: return@LaunchedEffect)
+        onRouteOpened()
+    }
+
+    AskToNotify(graph)
+    UnsentStories(navigator, snackbar, shown = { (backStack.lastOrNull() as? Route.PhotoEditor)?.draftId })
 
     when (backStack.lastOrNull()) {
         is Route.StoryViewer, Route.Camera, Route.TextStory, is Route.PhotoEditor, is Route.ChatVideo -> SystemBarIcons(whiteStatus = true, whiteNavigation = true)
@@ -381,4 +415,48 @@ private fun pageMotion(route: Route): PageMotion = when (route) {
     Route.Settings, is Route.Calendar, is Route.NewEvent, is Route.EventDetail, Route.Camera, Route.TextStory, is Route.ChatVideo -> PageMotion.Rise
     is Route.StoryViewer -> PageMotion.Zoom
     else -> PageMotion.Slide
+}
+
+/** A long send may end after you left the app. Asks once, when the first one starts, whether Apollo may show how it went. */
+@Composable
+private fun AskToNotify(graph: AppGraph) {
+    if (Build.VERSION.SDK_INT < 33) return
+    val context = LocalContext.current
+    val sending by graph.sending.now.collectAsState()
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val large = sending.any { it.large }
+    LaunchedEffect(large) {
+        if (!large || SendingService.mayNotify(context)) return@LaunchedEffect
+        val asked = context.getSharedPreferences("asked", Context.MODE_PRIVATE)
+        if (asked.getBoolean("notifications", false)) return@LaunchedEffect
+        asked.edit { putBoolean("notifications", true) }
+        ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+}
+
+/** Says how a story ended whose editor was closed, and offers one that never got through. [shown] is the draft on screen. */
+@Composable
+private fun UnsentStories(navigator: Navigator, snackbar: AppSnackbar, shown: () -> String?) {
+    val context = LocalContext.current
+    var offered by rememberSaveable { mutableStateOf<String?>(null) }
+    fun offer(draftId: String) {
+        offered = draftId
+        snackbar.show("Your story wasn't posted.", action = "Open", onAction = { navigator.go(Route.PhotoEditor(draftId)) })
+    }
+    LaunchedEffect(Unit) {
+        StoryPosts.finished.collect { post ->
+            when {
+                shown() == post.draftId -> Unit
+                post.posted -> snackbar.show("Your story is posted.")
+                else -> offer(post.draftId)
+            }
+        }
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val unsent = withContext(Dispatchers.IO) { StoryDraftStore(File(context.filesDir, "story_drafts")).unsent() } ?: return@repeatOnLifecycle
+            if (unsent != offered && unsent != shown() && !StoryPosts.isPosting(unsent)) offer(unsent)
+        }
+    }
 }

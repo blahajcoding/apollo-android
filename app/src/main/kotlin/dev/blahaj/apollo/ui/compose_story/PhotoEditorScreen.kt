@@ -106,14 +106,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import dev.blahaj.apollo.R
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.CoroutineScope
 import dev.blahaj.apollo.client.MAX_COLLABORATORS
 import dev.blahaj.apollo.ui.events.FriendPickerSheet
 import dev.blahaj.apollo.ui.nav.LocalZoomOrigins
 import dev.blahaj.apollo.ui.nav.PageBackHandler
 import dev.blahaj.apollo.data.Photos
-import dev.blahaj.apollo.data.userMessage
 import dev.blahaj.apollo.ui.LocalNavigator
 import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.LocalSnackbar
@@ -212,10 +209,9 @@ fun PhotoEditorScreen(draftId: String) {
     var draft by remember(draftId) { mutableStateOf(store.load(draftId)) }
     var undoStack by remember(draftId) { mutableStateOf<List<StoryDraft>>(emptyList()) }
     var selectedId by remember(draftId) { mutableStateOf<String?>(null) }
-    var posting by remember(draftId) { mutableStateOf(false) }
-    var posted by remember(draftId) { mutableStateOf(false) }
-    var postError by remember(draftId) { mutableStateOf<String?>(null) }
-    var failedAttempt by remember(draftId) { mutableStateOf<StoryPoster.Attempt?>(null) }
+    val post = remember(draftId) { StoryPosts.of(draftId) }
+    val posting = post.posting
+    val posted = post.posted
     var previewBitmaps by remember(draftId) { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     var showDiscard by remember { mutableStateOf(false) }
     // The cross leaves the story behind; back returns to the camera or the text it came from.
@@ -236,8 +232,6 @@ fun PhotoEditorScreen(draftId: String) {
     var visible by remember { mutableStateOf(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { visible = true }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { visible = false }
-    // Converting a video takes seconds; trying again with the same draft must not repeat it.
-    val baked = remember(draftId) { object { var last: Pair<StoryDraft, StoryMedia>? = null } }
 
     val bgPath = draft?.backgroundImagePath
     val bgRotation = draft?.backgroundExifRotation ?: 0
@@ -258,7 +252,7 @@ fun PhotoEditorScreen(draftId: String) {
                 if (bitmap != null) {
                     previewBitmaps = previewBitmaps + (key to bitmap.asImageBitmap())
                 } else {
-                    postError = StoryBakery.UNREADABLE_PHOTO
+                    post.error = StoryBakery.UNREADABLE_PHOTO
                 }
             }
         }
@@ -271,7 +265,7 @@ fun PhotoEditorScreen(draftId: String) {
                 if (bitmap != null) {
                     previewBitmaps = previewBitmaps + (path to bitmap.asImageBitmap())
                 } else {
-                    postError = StoryBakery.UNREADABLE_PHOTO
+                    post.error = StoryBakery.UNREADABLE_PHOTO
                 }
             }
         }
@@ -391,44 +385,25 @@ fun PhotoEditorScreen(draftId: String) {
             snackbar.show("Finish your poll before posting.")
             return
         }
-        posting = true
-        postError = null
-        scope.launch {
-            val attempt = failedAttempt ?: StoryPoster.firstAttempt(repo, current)
-            val result = StoryPoster.postOrRecover(repo, current, failedAttempt) { value ->
-                val content = value.copy(isPublic = false, collaborators = emptyList())
-                baked.last?.takeIf { it.first == content }?.second
-                    ?: StoryBakery.bake(context, videoTools, value).also { baked.last = content to it }
-            }
-            result.fold(
-                onSuccess = { story ->
-                    posting = false
-                    posted = true
-                    audience.lastPublic = current.isPublic
-                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                    // The post is done; inviting must not hold up the way back, or stop with it.
-                    if (current.collaborators.isNotEmpty()) {
-                        CoroutineScope(Dispatchers.Main.immediate + SupervisorJob()).launch {
-                            StoryPoster.inviteCollaborators(repo, story.id, current)?.let { snackbar.show(it) }
-                        }
-                    }
-                    if (story.olderVersion) snackbar.show("Your story was already posted before your last changes.")
-                    delay(POSTED_MOMENT_MS)
-                    store.delete(current)
-                    // It flies into your own ring on the home screen.
-                    zoomOrigins?.landing = repo.me.value?.let { "story-${it.id}" }
-                    nav.replaceWith(Route.Main)
-                    nav.selectTab(Tab.Chats)
-                },
-                onFailure = { error ->
-                    failedAttempt = attempt
-                    posting = false
-                    postError = error.userMessage()
-                    haptics.performHapticFeedback(HapticFeedbackType.Reject)
-                },
-            )
-        }
+        StoryPosts.start(context, repo, store, audience, videoTools, current, onNotice = { snackbar.show(it) })
     }
+
+    LaunchedEffect(post.posted) {
+        if (!post.posted) return@LaunchedEffect
+        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+        delay(POSTED_MOMENT_MS)
+        // It flies into your own ring on the home screen.
+        zoomOrigins?.landing = repo.me.value?.let { "story-${it.id}" }
+        nav.replaceWith(Route.Main)
+        nav.selectTab(Tab.Chats)
+    }
+    // Only a failure that happens now, not one from before this screen was opened again.
+    var wasPosting by remember(draftId) { mutableStateOf(false) }
+    LaunchedEffect(posting) {
+        if (wasPosting && !posting && post.error != null) haptics.performHapticFeedback(HapticFeedbackType.Reject)
+        wasPosting = posting
+    }
+    DisposableEffect(draftId) { onDispose { StoryPosts.forget(draftId) } }
 
     val loaded = draft
     if (loaded == null) {
@@ -454,7 +429,14 @@ fun PhotoEditorScreen(draftId: String) {
         showDiscard = true
     }
 
-    PageBackHandler { askToDiscard(close = false) }
+    PageBackHandler {
+        when {
+            posted -> Unit
+            // It goes on by itself; the home screen says how it ended.
+            posting -> nav.backToTabs()
+            else -> askToDiscard(close = false)
+        }
+    }
 
     if (showCollaborators) {
         val friends = repo.state.collectAsStateWithLifecycle().value?.friends.orEmpty()
@@ -484,7 +466,7 @@ fun PhotoEditorScreen(draftId: String) {
                 selectedId = selectedId,
                 posting = posting,
                 posted = posted,
-                postError = postError,
+                postError = post.error,
                 canUndo = undoStack.isNotEmpty() && !posting && !posted,
                 isDemo = repo.isDemo,
                 previewBitmaps = previewBitmaps,
@@ -544,7 +526,7 @@ fun PhotoEditorScreen(draftId: String) {
                     store.save(previous)
                 },
                 onPost = { doPost() },
-                onDismissError = { postError = null },
+                onDismissError = { post.error = null },
                 onAudienceChange = { isPublic ->
                     updateDraft(false) { it.copy(isPublic = isPublic) }
                     audience.lastPublic = isPublic

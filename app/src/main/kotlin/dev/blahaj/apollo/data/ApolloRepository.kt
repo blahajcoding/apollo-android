@@ -29,7 +29,12 @@ import dev.blahaj.apollo.client.UserMention
 import dev.blahaj.apollo.client.UserProfile
 import dev.blahaj.apollo.client.VoteNoteResponse
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 
 sealed interface SyncStatus {
     data object Idle : SyncStatus
@@ -46,8 +51,17 @@ sealed interface PendingStatus {
 /** A finished video file and a still picture of it, ready to upload. */
 class PreparedVideo(val mp4: ByteArray, val preview: ByteArray)
 
+/** A part of a video on the phone, and all that is needed to convert it again after a restart. */
+@Serializable
+data class VideoSource(val uri: String, val startMs: Long, val endMs: Long, val durationMs: Long, val width: Int, val height: Int)
+
 /** A video to send. Its file is made only when its turn comes; until then [poster] stands for it in the chat. */
-class VideoToSend(val seconds: Double, val poster: ByteArray, private val prepare: suspend () -> PreparedVideo) {
+class VideoToSend(
+    val seconds: Double,
+    val poster: ByteArray,
+    val source: VideoSource? = null,
+    private val prepare: suspend () -> PreparedVideo,
+) {
     private var ready: PreparedVideo? = null
 
     /** Kept, so a retry doesn't do the work again. */
@@ -82,6 +96,8 @@ data class PendingMessage(
     val state: PendingStatus = PendingStatus.Sending,
 )
 
+private val NO_SENDING = Sending()
+
 interface ApolloRepository {
     val isDemo: Boolean
     val me: StateFlow<UserProfile?>
@@ -91,6 +107,14 @@ interface ApolloRepository {
     /** True once Apollo has said this sign-in has no profile. Until one is made, everything but `/me` is refused. */
     val needsProfile: StateFlow<Boolean>
     val pendingMessages: StateFlow<Map<String, List<PendingMessage>>>
+
+    /** What is on its way right now. */
+    val sending: Sending get() = NO_SENDING
+
+    /** Runs [block] for as long as this account is signed in, whichever screens close meanwhile. */
+    fun launchSending(block: suspend CoroutineScope.() -> Unit) {
+        CoroutineScope(Dispatchers.Main.immediate + SupervisorJob()).launch(block = block)
+    }
 
     suspend fun refresh()
     fun setActiveRoom(roomId: String?)

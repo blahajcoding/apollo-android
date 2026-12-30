@@ -3,8 +3,11 @@ package dev.blahaj.apollo.data
 import android.content.Context
 import coil3.ImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import dev.blahaj.apollo.SendingService
 import dev.blahaj.apollo.client.ApolloClient
 import dev.blahaj.apollo.client.DEFAULT_APOLLO_BASE_URL
+import dev.blahaj.apollo.ui.chat.exportChatVideo
+import dev.blahaj.apollo.ui.video.PhoneVideoTools
 import java.io.File
 import java.net.URI
 import java.util.concurrent.TimeUnit
@@ -65,6 +68,13 @@ class AppGraph(
 
     private val _sessionExpired = MutableStateFlow(false)
     val sessionExpired: StateFlow<Boolean> = _sessionExpired.asStateFlow()
+
+    /** Android asks for a notification while the app keeps running for this. */
+    val sending = Sending(
+        foreground = foreground,
+        onStart = { SendingService.start(appContext) },
+        onNotSent = { SendingService.tellNotSent(appContext, it) },
+    )
 
     val auth: AuthManager = AuthManager(
         session = session,
@@ -161,6 +171,8 @@ class AppGraph(
             scope = scope,
             foreground = foregroundFlow.asStateFlow(),
             onUnauthorized = { onUnauthorized(token) },
+            sending = sending,
+            outbox = Outbox(File(appContext.filesDir, OUTBOX)) { exportChatVideo(appContext, PhoneVideoTools, it) },
         )
     }
 
@@ -177,12 +189,15 @@ class AppGraph(
             imageLoader.diskCache?.clear()
         }
         File(appContext.filesDir, "story_drafts").deleteRecursively()
+        File(appContext.filesDir, OUTBOX).deleteRecursively()
         // Picked covers, avatars and camera shots. The image loader owns its own folder and clears it above.
         val imageCache = imageLoader.diskCache?.directory?.toFile()
         appContext.cacheDir.listFiles()?.filter { it != imageCache }?.forEach { it.deleteRecursively() }
     }
 
     companion object {
+        private const val OUTBOX = "outbox"
+
         @Volatile
         private var instance: AppGraph? = null
 
