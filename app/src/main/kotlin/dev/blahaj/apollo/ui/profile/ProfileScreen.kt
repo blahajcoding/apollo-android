@@ -92,6 +92,7 @@ import dev.blahaj.apollo.ui.chat.BlockDialog
 import dev.blahaj.apollo.ui.components.NameWithBadge
 import dev.blahaj.apollo.ui.components.CenterLoading
 import dev.blahaj.apollo.ui.components.ConfirmDialog
+import dev.blahaj.apollo.ui.components.ReportSheet
 import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.EmptyState
 import dev.blahaj.apollo.ui.components.MediaIconButton
@@ -140,6 +141,8 @@ fun ProfileScreen(userId: String, isTab: Boolean = false, isCard: Boolean = fals
     var error by remember(userId) { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
     var showRemoveDialog by remember { mutableStateOf(false) }
+    var showReportSheet by remember { mutableStateOf(false) }
+    var reportingProfile by remember { mutableStateOf(false) }
     var askBlock by remember { mutableStateOf(false) }
 
     val relation = friendRelation(userId, me?.id, appState)
@@ -197,7 +200,7 @@ fun ProfileScreen(userId: String, isTab: Boolean = false, isCard: Boolean = fals
 
     fun cancelRequest() {
         scope.launch {
-            repo.cancelFriend(userId)
+            repo.removeFriend(userId)
                 .onSuccess {
                     val suffix = if (repo.isDemo) " (demo)" else ""
                     snackbar.show("Request withdrawn$suffix")
@@ -222,6 +225,28 @@ fun ProfileScreen(userId: String, isTab: Boolean = false, isCard: Boolean = fals
     }
 
     if (askBlock) BlockDialog(userId, displayName, onDismiss = { askBlock = false }, onBlocked = { navigator.backToTabs() })
+    if (showReportSheet) {
+        ReportSheet(
+            title = "Report profile",
+            submitting = reportingProfile,
+            onSubmit = { reason ->
+                reportingProfile = true
+                scope.launch {
+                    repo.reportProfile(userId, reason)
+                        .onSuccess {
+                            reportingProfile = false
+                            showReportSheet = false
+                            snackbar.show("Report sent")
+                        }
+                        .onFailure { failure ->
+                            reportingProfile = false
+                            snackbar.show(failure.serverText())
+                        }
+                }
+            },
+            onDismiss = { if (!reportingProfile) showReportSheet = false },
+        )
+    }
     if (showRemoveDialog) {
         ConfirmDialog(
             title = "Remove friend?",
@@ -303,10 +328,11 @@ fun ProfileScreen(userId: String, isTab: Boolean = false, isCard: Boolean = fals
             navigator.go(Route.StoryViewer(authorId = userId, storyId = storyId, source = sourceKey))
         },
         onReport = {
-            unsupported.show(
-                "Reporting a profile",
-                "Reports can't be sent from Android yet. To reach Apollo's review team, report this profile in the iPhone app.",
-            )
+            if (appState?.canReportProfiles == false) {
+                snackbar.show("Profile reporting isn't available right now.")
+            } else {
+                showReportSheet = true
+            }
         },
         onBlock = { askBlock = true },
     )

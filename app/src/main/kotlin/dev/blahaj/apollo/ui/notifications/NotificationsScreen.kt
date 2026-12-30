@@ -71,6 +71,7 @@ import dev.blahaj.apollo.ui.LocalNavigator
 import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.LocalSnackbar
 import dev.blahaj.apollo.ui.components.ApolloTopBar
+import dev.blahaj.apollo.ui.components.ConfirmDialog
 import dev.blahaj.apollo.ui.components.Avatar
 import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.EmptyState
@@ -87,6 +88,7 @@ fun NotificationsScreen() {
     val repo = LocalRepo.current
     val navigator = LocalNavigator.current
     val snackbar = LocalSnackbar.current
+    var askClearAll by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val state by repo.state.collectAsStateWithLifecycle()
     val sync by repo.sync.collectAsStateWithLifecycle()
@@ -171,6 +173,31 @@ fun NotificationsScreen() {
         }
     }
 
+    if (askClearAll) {
+        val maxId = items.mapNotNull { it.id.toLongOrNull() }.maxOrNull()
+        ConfirmDialog(
+            title = "Clear notifications?",
+            body = "This clears your notifications up to the latest one.",
+            confirm = "Clear all",
+            destructive = true,
+            onConfirm = {
+                askClearAll = false
+                if (maxId != null && maxId > 0L) {
+                    scope.launch {
+                        repo.clearNotifications(maxId)
+                            .onSuccess {
+                                items = emptyList()
+                                more = false
+                                snackbar.show("Notifications cleared")
+                            }
+                            .onFailure { snackbar.show(it.userMessage()) }
+                    }
+                }
+            },
+            onDismiss = { askClearAll = false },
+        )
+    }
+
     NotificationsContent(
         incoming = state?.incoming.orEmpty(),
         items = items,
@@ -196,11 +223,18 @@ fun NotificationsScreen() {
             }
         },
         onLoadMore = { loadPage(reset = false) },
+        onClearAll = { askClearAll = true },
         onOpen = { item ->
             if (item.id !in opened) {
                 opened = arrayListOf<String>().apply {
                     addAll(opened)
                     add(item.id)
+                }
+            }
+            item.id.toLongOrNull()?.takeIf { it > 0L }?.let { id ->
+                scope.launch {
+                    repo.markNotificationOpened(id)
+                    if (!item.seen) repo.setNotificationRead(id, true)
                 }
             }
             notificationRoute(item)?.let(navigator::go)
@@ -229,6 +263,7 @@ fun NotificationsContent(
     onRetry: () -> Unit = {},
     onRefresh: () -> Unit = onRetry,
     onLoadMore: () -> Unit = {},
+    onClearAll: () -> Unit = {},
     onOpen: (NotificationItem) -> Unit = {},
     onAccept: (UserProfile) -> Unit = {},
     onDecline: (UserProfile) -> Unit = {},
@@ -257,6 +292,9 @@ fun NotificationsContent(
                 large = true,
                 onBack = onBack,
                 actions = {
+                    if (items.any { (it.id.toLongOrNull() ?: 0L) > 0L }) {
+                        TextButton(onClick = onClearAll) { Text("Clear") }
+                    }
                     if (isDemo) DemoChip()
                 },
             )

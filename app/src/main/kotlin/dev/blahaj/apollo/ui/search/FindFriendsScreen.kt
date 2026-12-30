@@ -77,7 +77,7 @@ import dev.blahaj.apollo.ui.components.SearchField
 import dev.blahaj.apollo.ui.components.SectionHeader
 import dev.blahaj.apollo.ui.components.SegIcon
 import dev.blahaj.apollo.ui.components.SegItem
-import dev.blahaj.apollo.ui.components.UnsupportedIcon
+import dev.blahaj.apollo.ui.settings.PhoneSheet
 import dev.blahaj.apollo.ui.events.serverText
 import dev.blahaj.apollo.ui.nav.Route
 import dev.blahaj.apollo.ui.theme.Space
@@ -115,6 +115,7 @@ fun FindFriendsScreen() {
     val sync by repo.sync.collectAsStateWithLifecycle()
 
     var query by rememberSaveable { mutableStateOf("") }
+    var showPhoneSheet by remember { mutableStateOf(false) }
     var hiddenRequests by remember { mutableStateOf(setOf<String>()) }
     var optimisticRequests by remember { mutableStateOf(setOf<String>()) }
     var cancelledRequests by remember { mutableStateOf(setOf<String>()) }
@@ -246,6 +247,14 @@ fun FindFriendsScreen() {
         else -> FindFriendsUiState(query = query, loading = true, sync = currentSync, isDemo = repo.isDemo)
     }
 
+    if (showPhoneSheet) {
+        PhoneSheet(
+            repo = repo,
+            onMessage = { snackbar.show(it) },
+            onDismiss = { showPhoneSheet = false },
+        )
+    }
+
     FindFriendsContent(
         state = uiState,
         onQuery = { query = it },
@@ -258,12 +267,7 @@ fun FindFriendsScreen() {
         onBack = { navigator.back() },
         onProfile = { navigator.go(Route.Profile(it)) },
         onShareHandle = { person -> shareHandle(context, person) },
-        onInviteContacts = {
-            unsupported.show(
-                "Contact invites",
-                "Contact invites aren't available on Android yet. Share your handle instead.",
-            )
-        },
+        onInviteContacts = { showPhoneSheet = true },
     )
 }
 
@@ -413,7 +417,7 @@ fun FindFriendsContent(
                                         title = "Invite contacts",
                                         supporting = "Not available on Android yet",
                                         leading = { SegIcon(R.drawable.ic_person_add) },
-                                        trailing = { UnsupportedIcon() },
+                                        
                                         onClick = onInviteContacts,
                                     )
                                 }

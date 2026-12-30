@@ -114,6 +114,8 @@ fun HomeScreen(listState: LazyListState = rememberLazyListState()) {
     val repo = LocalRepo.current
     val navigator = LocalNavigator.current
     val snackbar = LocalSnackbar.current
+    var showBlastSheet by remember { mutableStateOf(false) }
+    var sendingBlast by remember { mutableStateOf(false) }
     val unsupported = LocalUnsupported.current
     val scope = rememberCoroutineScope()
     val me by repo.me.collectAsStateWithLifecycle()
@@ -248,6 +250,7 @@ fun HomeScreen(listState: LazyListState = rememberLazyListState()) {
                 OwnStoryMenuHost(current, storyMenuOpen, scope, onDismiss = { storyMenuOpen = false })
             }
         },
+        onBlast = { showBlastSheet = true },
         onSettings = { navigator.go(Route.Settings) },
         onNotifications = { navigator.go(Route.Notifications) },
         onLeaveNote = {
@@ -276,6 +279,30 @@ fun HomeScreen(listState: LazyListState = rememberLazyListState()) {
                 noteToView = null
                 navigator.go(Route.Chat(roomId))
             },
+        )
+    }
+    if (showBlastSheet) {
+        BlastSheet(
+            friends = state?.friends.orEmpty(),
+            blastStatus = state?.blast,
+            nowSeconds = now,
+            sending = sendingBlast,
+            onSend = { text, recipients ->
+                sendingBlast = true
+                scope.launch {
+                    repo.sendBlast(text, recipients)
+                        .onSuccess {
+                            sendingBlast = false
+                            showBlastSheet = false
+                            snackbar.show("Blast sent")
+                        }
+                        .onFailure { err ->
+                            sendingBlast = false
+                            snackbar.show(err.userMessage())
+                        }
+                }
+            },
+            onDismiss = { if (!sendingBlast) showBlastSheet = false },
         )
     }
     if (noteComposerState.open) {
@@ -321,6 +348,7 @@ fun HomeContent(
     onOwnStoryLongPress: (Story) -> Unit = {},
     /** Opens at your own story. */
     ownStoryMenu: @Composable () -> Unit = {},
+    onBlast: () -> Unit = {},
     onSettings: () -> Unit = {},
     onNotifications: () -> Unit = {},
     onLeaveNote: () -> Unit = {},
@@ -368,6 +396,12 @@ fun HomeContent(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onBlast, shapes = IconButtonDefaults.shapes()) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_campaign),
+                            contentDescription = "Send a Blast",
+                        )
+                    }
                     IconButton(onClick = onSettings, shapes = IconButtonDefaults.shapes()) {
                         Icon(
                             painter = painterResource(R.drawable.ic_settings),
