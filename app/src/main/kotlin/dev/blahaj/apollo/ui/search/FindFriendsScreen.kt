@@ -358,24 +358,24 @@ fun FindFriendsContent(
                     contentPadding = PaddingValues(bottom = Space.toolbarClearance + navBottom),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    if (requests.isNotEmpty()) {
-                        item { SectionHeader(title = "Friend requests") }
-                        items(requests, key = { "req-${it.id}" }) { person ->
-                            RequestRow(
-                                person = person,
-                                onAccept = { onAccept(person) },
-                                onDecline = { onDecline(person) },
-                                onProfile = { onProfile(person.id) },
-                            )
-                        }
-                    }
-                    if (outgoing.isNotEmpty()) {
-                        item { SectionHeader(title = "Sent") }
-                        itemsIndexed(outgoing, key = { _, person -> "sent-${person.id}" }) { _, person ->
-                            SentRow(person = person, onCancel = { onCancel(person) })
-                        }
-                    }
                     if (trimmed.isEmpty()) {
+                        if (requests.isNotEmpty()) {
+                            item { SectionHeader(title = "Friend requests") }
+                            items(requests, key = { "req-${it.id}" }) { person ->
+                                RequestRow(
+                                    person = person,
+                                    onAccept = { onAccept(person) },
+                                    onDecline = { onDecline(person) },
+                                    onProfile = { onProfile(person.id) },
+                                )
+                            }
+                        }
+                        if (outgoing.isNotEmpty()) {
+                            item { SectionHeader(title = "Sent") }
+                            itemsIndexed(outgoing, key = { _, person -> "sent-${person.id}" }) { _, person ->
+                                SentRow(person = person, onCancel = { onCancel(person) })
+                            }
+                        }
                         item {
                             SegItem(
                                 index = 0,
@@ -425,23 +425,53 @@ fun FindFriendsContent(
                             }
                         }
                     }
-                    if (state.suggestions.isNotEmpty()) {
-                        item { SectionHeader(title = "Suggested for you") }
-                        items(state.suggestions, key = { "sug-${it.person.id}" }) { suggestion ->
-                            val person = suggestion.person
-                            SuggestionRow(
-                                person = person,
-                                supporting = suggestionSupporting(person, suggestion.mutualCount),
-                                requested = person.id in state.requestedIds,
-                                onAdd = { onAdd(person) },
-                                onCancel = { onCancel(person) },
-                                onOpen = { onProfile(person.id) },
+                    val searchResults = if (trimmed.isEmpty()) {
+                        state.suggestions
+                    } else {
+                        val matchingIncoming = requests.filter {
+                            it.name.contains(trimmed, ignoreCase = true) ||
+                                it.username.contains(trimmed.removePrefix("@"), ignoreCase = true)
+                        }
+                        buildList {
+                            addAll(state.suggestions)
+                            matchingIncoming.forEach { req ->
+                                if (none { it.person.id == req.id }) {
+                                    add(DiscoverPerson(req, null))
+                                }
+                            }
+                        }
+                    }
+                    val incomingIds = requests.map { it.id }.toSet()
+                    if (searchResults.isNotEmpty()) {
+                        item {
+                            SectionHeader(
+                                title = if (trimmed.isEmpty()) "Suggested for you" else "Results",
                             )
+                        }
+                        items(searchResults, key = { "sug-${it.person.id}" }) { suggestion ->
+                            val person = suggestion.person
+                            if (trimmed.isNotEmpty() && person.id in incomingIds) {
+                                RequestRow(
+                                    person = person,
+                                    onAccept = { onAccept(person) },
+                                    onDecline = { onDecline(person) },
+                                    onProfile = { onProfile(person.id) },
+                                )
+                            } else {
+                                SuggestionRow(
+                                    person = person,
+                                    supporting = suggestionSupporting(person, suggestion.mutualCount),
+                                    requested = person.id in state.requestedIds,
+                                    onAdd = { onAdd(person) },
+                                    onCancel = { onCancel(person) },
+                                    onOpen = { onProfile(person.id) },
+                                )
+                            }
                         }
                     }
                     if (state.discovering) {
                         item { CenterLoading(modifier = Modifier.fillMaxWidth().padding(24.dp)) }
-                    } else if (state.suggestions.isEmpty()) {
+                    } else if (searchResults.isEmpty()) {
                         item {
                             if (trimmed.isNotEmpty()) {
                                 EmptyState(

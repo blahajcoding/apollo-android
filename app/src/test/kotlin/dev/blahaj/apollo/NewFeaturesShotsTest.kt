@@ -23,7 +23,9 @@ import dev.blahaj.apollo.client.ApolloTime
 import dev.blahaj.apollo.client.BlastStatus
 import dev.blahaj.apollo.client.MeetupEvent
 import dev.blahaj.apollo.client.UserProfile
+import androidx.compose.runtime.CompositionLocalProvider
 import dev.blahaj.apollo.data.DemoApolloRepository
+import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.chat.ChatPhotoSource
 import dev.blahaj.apollo.ui.chat.ChatPhotoViewerContent
 import dev.blahaj.apollo.ui.chat.GifPickerSheet
@@ -32,6 +34,7 @@ import dev.blahaj.apollo.ui.events.EditEventSheet
 import dev.blahaj.apollo.ui.home.BlastSheet
 import dev.blahaj.apollo.ui.nav.Tab
 import dev.blahaj.apollo.ui.nav.TabBackHost
+import dev.blahaj.apollo.ui.search.NewChatSheet
 import dev.blahaj.apollo.ui.theme.ApolloTheme
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -224,5 +227,32 @@ class NewFeaturesShotsTest : ScreenshotTest() {
         compose.waitForIdle()
         compose.onNodeWithText("GIFs").assertIsDisplayed()
         maybeCapture("gif-picker-sheet")
+    }
+
+    @Test
+    fun newChatSheetRenders() {
+        val fakeFriends = listOf(
+            UserProfile(id = "f-1", name = "Alex Rivera", username = "alex"),
+            UserProfile(id = "f-2", name = "Sam Chen", username = "sam"),
+            UserProfile(id = "f-3", name = "Jordan Lee", username = "jordan"),
+            UserProfile(id = "f-4", name = "Taylor Park", username = "taylor"),
+        )
+        val repo = DemoApolloRepository(CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+        compose.setContent {
+            ApolloTheme {
+                CompositionLocalProvider(LocalRepo provides repo) {
+                    NewChatSheet(
+                        friends = fakeFriends,
+                        onDismiss = {},
+                        onStartChat = {},
+                        onJoinGroup = {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("New chat").assertIsDisplayed()
+        compose.onNodeWithText("Start chat").assertIsDisplayed()
+        maybeCapture("new-chat-sheet")
     }
 }

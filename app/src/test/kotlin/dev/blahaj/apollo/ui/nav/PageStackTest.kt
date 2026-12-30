@@ -250,4 +250,61 @@ class PageStackTest : ScreenshotTest() {
         compose.waitForIdle()
         assertEquals(null, origins!!.landing)
     }
+
+    @Test
+    fun risePredictiveBackMovesDownwardAndCancelsCleanly() {
+        // Pure geometry check: preview and committed dismissal move downwards (positive Y)
+        val previewY = riseBackTranslationY(back = 0.5f, away = 0f, height = 1000f)
+        val dismissedY = riseBackTranslationY(back = 0.5f, away = 1f, height = 1000f)
+        val settledY = riseBackTranslationY(back = 0f, away = 0f, height = 1000f)
+        org.junit.Assert.assertTrue("Preview moves downwards", previewY > 0f)
+        org.junit.Assert.assertTrue("Committed dismissal moves further downwards", dismissedY > previewY)
+        assertEquals(0f, settledY, 0.001f)
+
+        // Live PageStack check with PageMotion.Rise (Camera popup): preview, cancel, then commit
+        val riseStack = mutableStateListOf<Route>(Route.Main, Route.Camera)
+        var riseComposed = emptySet<Route>()
+        compose.setContent {
+            ApolloTheme {
+                PageStack(
+                    stack = riseStack.toList(),
+                    motionFor = { if (it == Route.Camera) PageMotion.Rise else PageMotion.Slide },
+                    zoomKey = { null },
+                    onBack = { riseStack.removeAt(riseStack.lastIndex) },
+                ) { route ->
+                    androidx.compose.runtime.DisposableEffect(route) {
+                        riseComposed = riseComposed + route
+                        onDispose { riseComposed = riseComposed - route }
+                    }
+                    Text("rise $route")
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(setOf<Route>(Route.Camera), riseComposed)
+
+        // Swipe from right edge -> reveals Main underneath while Camera previews downwards
+        compose.runOnUiThread {
+            dispatcher.dispatchOnBackStarted(BackEventCompat(300f, 900f, 0f, BackEventCompat.EDGE_RIGHT))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(150f, 900f, 0.5f, BackEventCompat.EDGE_RIGHT))
+        }
+        compose.waitForIdle()
+        assertEquals(setOf<Route>(Route.Main, Route.Camera), riseComposed)
+
+        // Cancel -> returns cleanly to Camera only
+        compose.runOnUiThread { dispatcher.dispatchOnBackCancelled() }
+        compose.waitForIdle()
+        assertEquals(listOf<Route>(Route.Main, Route.Camera), riseStack.toList())
+        assertEquals(setOf<Route>(Route.Camera), riseComposed)
+
+        // Commit -> dismisses Camera cleanly to Main
+        compose.runOnUiThread {
+            dispatcher.dispatchOnBackStarted(BackEventCompat(300f, 900f, 0f, BackEventCompat.EDGE_RIGHT))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(100f, 900f, 0.7f, BackEventCompat.EDGE_RIGHT))
+            dispatcher.onBackPressed()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf<Route>(Route.Main), riseStack.toList())
+        assertEquals(setOf<Route>(Route.Main), riseComposed)
+    }
 }

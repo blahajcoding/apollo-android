@@ -432,6 +432,7 @@ fun SearchContent(
                                     person = person,
                                     onAccept = { onAccept(person) },
                                     onDecline = { onDecline(person) },
+                                    onProfile = { onProfile(person.id) },
                                 )
                             }
                         }
@@ -502,6 +503,9 @@ fun SearchContent(
                             }
                         }
                         val discoverPeople = state.discover.filterNot { it.person.id in localIds }
+                        val matchingRequests = requests.filter {
+                            it.id !in localIds && queryMatchesProfile(it, trimmed)
+                        }
                         val onApollo = buildList {
                             state.findResult?.let { found ->
                                 if (found.id !in localIds && discoverPeople.none { it.person.id == found.id }) {
@@ -509,6 +513,11 @@ fun SearchContent(
                                 }
                             }
                             addAll(discoverPeople)
+                            matchingRequests.forEach { req ->
+                                if (none { it.person.id == req.id }) {
+                                    add(DiscoverPerson(req, null))
+                                }
+                            }
                         }
                         if (onApollo.isNotEmpty()) {
                             item {
@@ -832,7 +841,7 @@ private fun SearchChatRow(
 }
 
 @Composable
-private fun NewChatSheet(
+internal fun NewChatSheet(
     friends: List<UserProfile>,
     onDismiss: () -> Unit,
     onStartChat: (List<String>) -> Unit,
@@ -846,7 +855,6 @@ private fun NewChatSheet(
     ApolloSheet(
         title = "New chat",
         onDismiss = onDismiss,
-        fullHeight = true,
         action = {
             TextButton(
                 onClick = { onStartChat(selected) },

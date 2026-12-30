@@ -16,6 +16,9 @@ The section of a version becomes its release notes, which the app shows before u
 - Tapping an incoming friend request opens the requester's profile while keeping Accept and Decline buttons independent
 - Subtle Material 3 Expressive micro-interaction animations for story transitions, story voting, and chat reaction chips
 - Fixed large top headers on Events, Search, and Notifications not re-expanding when scrolling back to the top
+- Friend requests are no longer pinned above results while actively searching for people
+- Modal bottom sheets (including New chat) now use a single coherent Material 3 bottom sheet layout without the extra top gap or redundant close button
+- Camera and other vertically-opening popups now preview and dismiss downwards during predictive back gestures
 - Fixed message reply wire format (replyTo) and view-once photo wire format (base64 JPEG snap)
 
 ## 0.1.2
