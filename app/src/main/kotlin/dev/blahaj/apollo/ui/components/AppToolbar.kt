@@ -1,6 +1,15 @@
 package dev.blahaj.apollo.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import dev.blahaj.apollo.ui.theme.reducedMotion
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
@@ -199,12 +208,17 @@ private fun ToolbarTab(
                 tint = contentColor,
                 modifier = Modifier.size(24.dp),
             )
-            if (badge) {
-                Badge(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 2.dp, y = (-2).dp),
-                )
+            val reduced = reducedMotion()
+            val motion = MaterialTheme.motionScheme
+            AnimatedVisibility(
+                visible = badge,
+                enter = if (reduced) EnterTransition.None else scaleIn(initialScale = 0.5f, animationSpec = motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                exit = if (reduced) ExitTransition.None else scaleOut(targetScale = 0.5f, animationSpec = motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 2.dp, y = (-2).dp),
+            ) {
+                Badge()
             }
         }
     }

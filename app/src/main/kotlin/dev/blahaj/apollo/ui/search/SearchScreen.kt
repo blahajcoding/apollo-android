@@ -2,7 +2,19 @@ package dev.blahaj.apollo.ui.search
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import dev.blahaj.apollo.ui.theme.reducedMotion
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -885,7 +897,14 @@ internal fun NewChatSheet(
                 inSheet = true,
             )
         }
-        if (selectedFriends.isNotEmpty()) {
+        val reduced = reducedMotion()
+        val motion = MaterialTheme.motionScheme
+        AnimatedVisibility(
+            visible = selectedFriends.isNotEmpty(),
+            enter = if (reduced) EnterTransition.None else expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+            exit = if (reduced) ExitTransition.None else shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            Column {
             Spacer(Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(selectedFriends, key = { it.id }) { friend ->
@@ -902,6 +921,7 @@ internal fun NewChatSheet(
                         },
                     )
                 }
+            }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -922,12 +942,26 @@ internal fun NewChatSheet(
                         supporting = "@${friend.username}",
                         leading = { Avatar(friend.id, friend.name, 40.dp, revision = friend.revision) },
                         trailing = {
-                            Icon(
-                                painter = painterResource(
-                                    if (checked) R.drawable.ic_check_circle_filled else R.drawable.ic_radio_button_unchecked,
-                                ),
-                                contentDescription = if (checked) "Selected" else "Not selected",
-                            )
+                            AnimatedContent(
+                                targetState = checked,
+                                transitionSpec = {
+                                    if (reduced) {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    } else {
+                                        (scaleIn(initialScale = 0.75f, animationSpec = motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec())) togetherWith
+                                            (scaleOut(targetScale = 0.75f, animationSpec = motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()))
+                                    }
+                                },
+                                label = "newChatCheck",
+                            ) { isChecked ->
+                                Icon(
+                                    painter = painterResource(
+                                        if (isChecked) R.drawable.ic_check_circle_filled else R.drawable.ic_radio_button_unchecked,
+                                    ),
+                                    tint = if (isChecked) scheme.primary else scheme.onSurfaceVariant,
+                                    contentDescription = if (isChecked) "Selected" else "Not selected",
+                                )
+                            }
                         },
                         onClick = {
                             selected = if (checked) selected - friend.id else selected + friend.id

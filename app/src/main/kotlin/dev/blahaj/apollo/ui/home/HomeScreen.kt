@@ -1,7 +1,14 @@
 package dev.blahaj.apollo.ui.home
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import dev.blahaj.apollo.ui.theme.reducedMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -448,18 +455,37 @@ fun HomeContent(
                 ),
         ) {
             OfflineBanner(sync = sync, onRetry = onRetry)
-            when {
-                loading && stateEmpty(rooms, stories, notes) -> {
+            val homePhase = when {
+                loading && stateEmpty(rooms, stories, notes) -> 0
+                loadError != null && stateEmpty(rooms, stories, notes) -> 1
+                else -> 2
+            }
+            val reduced = reducedMotion()
+            val motion = MaterialTheme.motionScheme
+            AnimatedContent(
+                targetState = homePhase,
+                transitionSpec = {
+                    if (reduced) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
+                    }
+                },
+                label = "homeContentPhase",
+                modifier = Modifier.fillMaxSize(),
+            ) { phase ->
+            when (phase) {
+                0 -> {
                     Box(modifier = Modifier.fillMaxSize()) {
                         SkeletonRows(count = 6)
                     }
                 }
-                loadError != null && stateEmpty(rooms, stories, notes) -> {
+                1 -> {
                     EmptyState(
                         icon = R.drawable.ic_cloud_off,
                         shape = MaterialShapes.SoftBurst,
                         title = "Couldn't load chats",
-                        body = loadError,
+                        body = loadError.orEmpty(),
                         button = "Try again",
                         onButton = onRetry,
                         isError = true,
@@ -583,7 +609,11 @@ fun HomeContent(
                                     friends = friends,
                                     onMenu = { action -> onChatMenu(action, row) },
                                     modifier = Modifier
-                                        .animateItem()
+                                        .animateItem(
+                                            fadeInSpec = if (reduced) null else motion.fastEffectsSpec(),
+                                            placementSpec = if (reduced) null else motion.defaultSpatialSpec(),
+                                            fadeOutSpec = if (reduced) null else motion.fastEffectsSpec(),
+                                        )
                                         .padding(horizontal = 16.dp),
                                 )
                             }
@@ -591,6 +621,7 @@ fun HomeContent(
                     }
                     }
                 }
+            }
             }
         }
     }

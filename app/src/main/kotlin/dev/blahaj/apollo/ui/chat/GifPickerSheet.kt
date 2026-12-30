@@ -1,6 +1,17 @@
 package dev.blahaj.apollo.ui.chat
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import dev.blahaj.apollo.ui.components.m3PressScale
+import dev.blahaj.apollo.ui.theme.reducedMotion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,10 +81,10 @@ fun GifPickerSheet(
     }
 
     ApolloSheet(title = "GIFs", onDismiss = onDismiss) {
+        val reduced = reducedMotion()
+        val motion = MaterialTheme.motionScheme
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             OutlinedTextField(
                 value = query,
@@ -97,27 +108,33 @@ fun GifPickerSheet(
                     Text(if (showKeyInput) "Hide Giphy key" else "Giphy API key")
                 }
             }
-            if (showKeyInput) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = keyDraft,
-                        onValueChange = { keyDraft = it },
-                        placeholder = { Text("Paste your own Giphy API key") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = {
-                        onSaveGiphyKey(keyDraft.trim())
-                        showKeyInput = false
-                    }) {
-                        Text("Save")
+            AnimatedVisibility(
+                visible = showKeyInput,
+                enter = if (reduced) EnterTransition.None else expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                exit = if (reduced) ExitTransition.None else shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = keyDraft,
+                            onValueChange = { keyDraft = it },
+                            placeholder = { Text("Paste your own Giphy API key") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            onSaveGiphyKey(keyDraft.trim())
+                            showKeyInput = false
+                        }) {
+                            Text("Save")
+                        }
                     }
+                    Spacer(Modifier.height(8.dp))
                 }
-                Spacer(Modifier.height(8.dp))
             }
             when {
                 loading -> Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
@@ -137,11 +154,16 @@ fun GifPickerSheet(
                     modifier = Modifier.fillMaxWidth().height(300.dp),
                 ) {
                     items(items, key = { it.id }) { gif ->
+                        val interaction = remember { MutableInteractionSource() }
                         Column(
                             modifier = Modifier
+                                .m3PressScale(interaction, pressedScale = 0.94f)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .clickable { onPickGif(gif) }
+                                .clickable(
+                                    interactionSource = interaction,
+                                    indication = LocalIndication.current,
+                                ) { onPickGif(gif) }
                                 .padding(8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {

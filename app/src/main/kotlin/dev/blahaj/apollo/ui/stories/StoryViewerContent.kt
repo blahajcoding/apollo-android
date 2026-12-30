@@ -12,6 +12,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -214,22 +216,50 @@ fun StoryViewerContent(
     val story = queue.currentStory ?: return
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val density = LocalDensity.current
+    val reduced = reducedMotion()
+    val motion = MaterialTheme.motionScheme
     var dragX by remember(story.id) { mutableFloatStateOf(0f) }
     var dragY by remember(story.id) { mutableFloatStateOf(0f) }
     var dragging by remember(story.id) { mutableStateOf(false) }
+    val canGoNextPerson = queue.nextPerson() != null
+    val canGoPrevPerson = queue.previousPerson() != null
+    val visualDragX = when {
+        reduced -> 0f
+        dragX < 0f -> dragX * if (if (rtl) canGoPrevPerson else canGoNextPerson) 0.42f else 0.12f
+        dragX > 0f -> dragX * if (if (rtl) canGoNextPerson else canGoPrevPerson) 0.42f else 0.12f
+        else -> 0f
+    }
+    val animatedDragX by animateFloatAsState(
+        targetValue = if (dragging) visualDragX else 0f,
+        animationSpec = if (reduced || dragging) snap() else motion.fastSpatialSpec(),
+        label = "storyDragX",
+    )
     val dismissProgress = (dragY.coerceAtLeast(0f) / 600f).coerceIn(0f, 1f)
-    val dragScale = 1f - 0.15f * dismissProgress
+    val horizontalProgress = (kotlin.math.abs(animatedDragX) / 600f).coerceIn(0f, 1f)
+    val dragScale = (1f - 0.15f * dismissProgress) * (1f - 0.04f * horizontalProgress)
     val chromeAlpha by animateFloatAsState(
         targetValue = if (state.chromeVisible) 1f else 0f,
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        animationSpec = if (reduced) snap() else motion.defaultEffectsSpec(),
         label = "storyChrome",
     )
+
+    // Track navigation direction so taps and swipes transition in the direction of movement.
+    var prevPosition by remember { mutableStateOf(queue.groupIndex to queue.storyIndex) }
+    var transitionDir by remember { mutableStateOf(1) }
+    val currentPosition = queue.groupIndex to queue.storyIndex
+    if (currentPosition != prevPosition) {
+        val forward = currentPosition.first > prevPosition.first ||
+            (currentPosition.first == prevPosition.first && currentPosition.second >= prevPosition.second)
+        transitionDir = if (forward) (if (rtl) -1 else 1) else (if (rtl) 1 else -1)
+        prevPosition = currentPosition
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
             .graphicsLayer {
+                translationX = animatedDragX
                 translationY = dragY
                 scaleX = dragScale
                 scaleY = dragScale
@@ -293,8 +323,6 @@ fun StoryViewerContent(
             },
     ) {
         val cornerRadius = RoundedCornerShape((28f + 20f * dismissProgress).dp)
-        val reduced = reducedMotion()
-        val motion = MaterialTheme.motionScheme
         AnimatedContent(
             targetState = story,
             contentKey = { it.id },
@@ -302,8 +330,9 @@ fun StoryViewerContent(
                 if (reduced) {
                     EnterTransition.None togetherWith ExitTransition.None
                 } else {
-                    (fadeIn(motion.fastEffectsSpec()) + slideInHorizontally(motion.defaultSpatialSpec()) { it / 16 }) togetherWith
-                        fadeOut(motion.fastEffectsSpec())
+                    val dir = transitionDir
+                    (fadeIn(motion.fastEffectsSpec()) + slideInHorizontally(motion.defaultSpatialSpec()) { dir * (it / 8) }) togetherWith
+                        (fadeOut(motion.fastEffectsSpec()) + slideOutHorizontally(motion.defaultSpatialSpec()) { -dir * (it / 10) })
                 }
             },
             label = "storyMediaTransition",

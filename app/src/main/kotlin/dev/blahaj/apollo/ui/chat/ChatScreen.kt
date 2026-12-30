@@ -1,5 +1,7 @@
 package dev.blahaj.apollo.ui.chat
 
+import dev.blahaj.apollo.ui.theme.reducedMotion
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 
@@ -25,6 +27,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -2730,38 +2737,45 @@ private fun ChatComposer(
             .navigationBarsPadding()
             .padding(horizontal = 8.dp, vertical = 8.dp),
     ) {
+        val reduced = reducedMotion()
         val quoted = editTarget ?: replyTarget
-        if (quoted != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 6.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(scheme.surfaceContainerHigh)
-                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (editTarget != null) "Editing message" else "Replying to ${resolveFullName(quoted.sender, me, friends, room)}",
-                        style = MaterialTheme.typography.labelMediumEmphasized,
-                        color = scheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = quotePreview(messageToQuote(quoted)),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(shapes = IconButtonDefaults.shapes(), onClick = onClearReply) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_close),
-                        contentDescription = if (editTarget != null) "Cancel editing" else "Cancel reply",
-                    )
+        AnimatedVisibility(
+            visible = quoted != null,
+            enter = if (reduced) EnterTransition.None else expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+            exit = if (reduced) ExitTransition.None else shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            if (quoted != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(scheme.surfaceContainerHigh)
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (editTarget != null) "Editing message" else "Replying to ${resolveFullName(quoted.sender, me, friends, room)}",
+                            style = MaterialTheme.typography.labelMediumEmphasized,
+                            color = scheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = quotePreview(messageToQuote(quoted)),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = onClearReply) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_close),
+                            contentDescription = if (editTarget != null) "Cancel editing" else "Cancel reply",
+                        )
+                    }
                 }
             }
         }

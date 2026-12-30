@@ -191,6 +191,7 @@ fun resolveViewerStories(
     stateStories: List<Story>,
     sourceStories: List<Story>,
     requestedStoryId: String? = null,
+    requestedAuthorId: String? = null,
 ): List<Story> {
     if (source.isBlank() || source == "home") {
         return mergeStorySources(stateStories, sourceStories)
@@ -198,6 +199,10 @@ fun resolveViewerStories(
     val stateById = stateStories.associateBy { it.id }
     if (sourceStories.isNotEmpty()) {
         return sourceStories.map { stateById[it.id] ?: it }
+    }
+    if (source.startsWith("profile-stories-") && requestedAuthorId != null) {
+        val authorStories = stateStories.filter { it.author == requestedAuthorId }
+        if (authorStories.isNotEmpty()) return authorStories
     }
     return requestedStoryId?.let { id -> stateById[id]?.let(::listOf) }.orEmpty()
 }

@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,5 +98,40 @@ class TabBackHostTest : ScreenshotTest() {
         compose.waitForIdle()
         assertEquals(listOf(Tab.Chats), history)
         assertEquals(setOf(Tab.Chats), composed)
+    }
+    @Test
+    fun predictiveBackPreservesActiveTabStateOnCancel() {
+        var history by mutableStateOf(listOf(Tab.Chats, Tab.Events))
+        var eventsInitCount = 0
+
+        compose.setContent {
+            ApolloTheme {
+                TabBackHost(
+                    history = history,
+                    enabled = true,
+                    onPopTab = { history = popTabHistory(history) },
+                ) { tab ->
+                    if (tab == Tab.Events) {
+                        remember {
+                            eventsInitCount += 1
+                            eventsInitCount
+                        }
+                    }
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("Tab: ${tab.name}")
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(1, eventsInitCount)
+
+        compose.runOnUiThread {
+            dispatcher.dispatchOnBackStarted(swipe(0f))
+            dispatcher.dispatchOnBackProgressed(swipe(0.45f))
+            dispatcher.dispatchOnBackCancelled()
+        }
+        compose.waitForIdle()
+        assertEquals(1, eventsInitCount)
     }
 }

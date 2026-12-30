@@ -335,7 +335,7 @@ private fun SignedInNav(
                         Box(modifier = Modifier.fillMaxSize()) {
                             TabBackHost(
                                 history = tabHistoryState.value,
-                                enabled = backStack.size == 1,
+                                enabled = LocalPageOnTop.current && backStack.size == 1,
                                 onPopTab = { tabHistoryState.value = popTabHistory(tabHistoryState.value) },
                             ) { tab ->
                                 when (tab) {

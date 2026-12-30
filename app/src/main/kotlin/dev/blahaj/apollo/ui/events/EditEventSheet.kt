@@ -58,7 +58,7 @@ fun EditEventSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             OutlinedTextField(
@@ -140,8 +140,8 @@ fun EditEventSheet(
                             location = location.trim(),
                             date = epochSeconds,
                             visibility = visibility,
-                            latitude = event.latitude,
-                            longitude = event.longitude,
+                            latitude = if (location.trim() == event.location.orEmpty().trim()) event.latitude else null,
+                            longitude = if (location.trim() == event.location.orEmpty().trim()) event.longitude else null,
                             removePhoto = removePhoto.takeIf { it },
                         ),
                     )

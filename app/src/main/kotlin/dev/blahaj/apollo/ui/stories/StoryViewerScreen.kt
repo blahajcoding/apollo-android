@@ -92,11 +92,32 @@ internal fun StoryViewerScreenInternal(
     val appState by repo.state.collectAsStateWithLifecycle()
     val me by repo.me.collectAsStateWithLifecycle()
     val stateStories = appState?.stories.orEmpty()
-    val sourceStories = remember(source, appState?.stories) {
+    var restoredSourceStories by remember(source, authorId) { mutableStateOf<List<Story>>(emptyList()) }
+    val cachedSourceStories = remember(source, appState?.stories) {
         if (source.isNotBlank()) StoryViewerSource.get(source).orEmpty() else emptyList()
     }
-    val stories = remember(source, stateStories, sourceStories, storyId) {
-        resolveViewerStories(source, stateStories, sourceStories, requestedStoryId = storyId)
+    LaunchedEffect(source, authorId, cachedSourceStories.isEmpty()) {
+        if (cachedSourceStories.isNotEmpty()) return@LaunchedEffect
+        val isProfilePins = source.startsWith("profile-pins-")
+        val isProfileStories = source.startsWith("profile-stories-")
+        if (!isProfilePins && !isProfileStories) return@LaunchedEffect
+        repo.getProfile(authorId).onSuccess { detail ->
+            val fetched = if (isProfilePins) detail.pins else detail.stories
+            if (fetched.isNotEmpty()) {
+                StoryViewerSource.put(source, fetched)
+                restoredSourceStories = fetched
+            }
+        }
+    }
+    val sourceStories = if (cachedSourceStories.isNotEmpty()) cachedSourceStories else restoredSourceStories
+    val stories = remember(source, stateStories, sourceStories, storyId, authorId) {
+        resolveViewerStories(
+            source = source,
+            stateStories = stateStories,
+            sourceStories = sourceStories,
+            requestedStoryId = storyId,
+            requestedAuthorId = authorId,
+        )
     }
 
     var currentAuthorId by rememberSaveable(authorId, storyId) { mutableStateOf(authorId) }

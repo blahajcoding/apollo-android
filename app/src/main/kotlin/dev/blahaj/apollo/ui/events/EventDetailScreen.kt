@@ -1,7 +1,15 @@
 package dev.blahaj.apollo.ui.events
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import dev.blahaj.apollo.ui.theme.reducedMotion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -615,24 +623,40 @@ fun EventDetailContent(
 @Composable
 private fun RsvpButton(going: Boolean, onGoing: () -> Unit, onChange: () -> Unit, modifier: Modifier = Modifier) {
     val shapes = ButtonDefaults.shapesFor(ButtonDefaults.MediumContainerHeight)
-    if (going) {
-        FilledTonalButton(
-            onClick = onChange,
-            shapes = shapes,
-            contentPadding = PaddingValues(horizontal = 24.dp),
-            modifier = modifier.height(ButtonDefaults.MediumContainerHeight),
-        ) {
-            Icon(painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(ButtonDefaults.MediumIconSize))
-            Spacer(Modifier.width(ButtonDefaults.MediumIconSpacing))
-            Text("Going", style = MaterialTheme.typography.titleMediumEmphasized)
-            Spacer(Modifier.weight(1f))
-            Text("Change RSVP", style = MaterialTheme.typography.labelLarge)
+    val reduced = reducedMotion()
+    val motion = MaterialTheme.motionScheme
+    AnimatedContent(
+        targetState = going,
+        transitionSpec = {
+            if (reduced) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                (fadeIn(motion.fastEffectsSpec()) + scaleIn(initialScale = 0.96f, animationSpec = motion.fastSpatialSpec())) togetherWith
+                    fadeOut(motion.fastEffectsSpec())
+            }
+        },
+        label = "rsvpButtonState",
+        modifier = modifier,
+    ) { isGoing ->
+        if (isGoing) {
+            FilledTonalButton(
+                onClick = onChange,
+                shapes = shapes,
+                contentPadding = PaddingValues(horizontal = 24.dp),
+                modifier = Modifier.fillMaxWidth().height(ButtonDefaults.MediumContainerHeight),
+            ) {
+                Icon(painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(ButtonDefaults.MediumIconSize))
+                Spacer(Modifier.width(ButtonDefaults.MediumIconSpacing))
+                Text("Going", style = MaterialTheme.typography.titleMediumEmphasized)
+                Spacer(Modifier.weight(1f))
+                Text("Change RSVP", style = MaterialTheme.typography.labelLarge)
+            }
+        } else {
+            Button(
+                onClick = onGoing,
+                shapes = shapes,
+                modifier = Modifier.fillMaxWidth().height(ButtonDefaults.MediumContainerHeight),
+            ) { Text("I'm going", style = MaterialTheme.typography.titleMediumEmphasized) }
         }
-    } else {
-        Button(
-            onClick = onGoing,
-            shapes = shapes,
-            modifier = modifier.height(ButtonDefaults.MediumContainerHeight),
-        ) { Text("I'm going", style = MaterialTheme.typography.titleMediumEmphasized) }
     }
 }

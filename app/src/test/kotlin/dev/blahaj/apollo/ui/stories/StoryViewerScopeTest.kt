@@ -107,4 +107,18 @@ class StoryViewerScopeTest {
         assertEquals(3, queue.groups.size)
         assertEquals("bob", queue.nextPerson()?.currentAuthorId)
     }
+    @Test
+    fun profileStoriesProcessRestoreStaysScopedToThatAuthor() {
+        val scoped = resolveViewerStories(
+            source = "profile-stories-alice",
+            stateStories = feedStories,
+            sourceStories = emptyList(),
+            requestedStoryId = null,
+            requestedAuthorId = "alice",
+        )
+        val queue = StoryQueue.build(scoped, authorId = "alice", storyId = null)!!
+        assertEquals(1, queue.groups.size)
+        assertEquals(listOf("alice-1", "alice-2"), queue.currentGroup?.stories?.map { it.id })
+        assertNull(queue.nextPerson())
+    }
 }

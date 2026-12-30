@@ -4,13 +4,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -35,7 +37,7 @@ fun ApolloSheet(
     modifier: Modifier = Modifier,
     action: (@Composable () -> Unit)? = null,
     fullHeight: Boolean = false,
-    /** False for content that fills a [fullHeight] sheet itself. */
+    /** False for content that manages its own vertical scrolling (e.g. a LazyColumn or fixed viewport). */
     scrolls: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -50,21 +52,22 @@ fun ApolloSheet(
     )
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        modifier = modifier.statusBarsPadding(),
+        // Cap the sheet top below status bar and top display cutout while keeping the bottom anchored cleanly.
+        modifier = modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
         sheetState = state,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = scheme.surfaceContainer,
         contentColor = scheme.onSurface,
-        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
+        // Preserve bottom (navigation bar + IME) and horizontal (landscape nav bar + display cutout) insets.
+        contentWindowInsets = {
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+        },
         dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (fullHeight) Modifier.fillMaxHeight(0.88f) else Modifier)
-                .navigationBarsPadding()
-                .imePadding()
-                .then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+                .then(if (fullHeight) Modifier.fillMaxHeight(0.88f) else Modifier),
         ) {
             if (title != null || action != null) {
                 Row(
@@ -83,7 +86,7 @@ fun ApolloSheet(
                             modifier = Modifier.weight(1f),
                         )
                     } else {
-                        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                        Spacer(Modifier.weight(1f))
                     }
                     if (action != null) {
                         action()
@@ -93,7 +96,8 @@ fun ApolloSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (scrolls) Modifier else Modifier.weight(1f))
+                    .weight(1f, fill = fullHeight && !scrolls)
+                    .then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 24.dp),
                 content = content,

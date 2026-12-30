@@ -1,6 +1,13 @@
 package dev.blahaj.apollo.ui.home
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import dev.blahaj.apollo.ui.theme.reducedMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -67,7 +74,7 @@ fun BlastSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (locked) {
@@ -127,13 +134,21 @@ fun BlastSheet(
                 ) {
                     items(friends, key = { it.id }) { friend ->
                         val checked = friend.id in selectedIds
+                        val reduced = reducedMotion()
+                        val rowBg by animateColorAsState(
+                            targetValue = if (checked) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f) else Color.Transparent,
+                            animationSpec = if (reduced) snap() else MaterialTheme.motionScheme.fastEffectsSpec(),
+                            label = "blastRecipientBg",
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(rowBg)
                                 .clickable(enabled = !sending && !locked) {
                                     selectedIds = if (checked) selectedIds - friend.id else selectedIds + friend.id
                                 }
-                                .padding(vertical = 6.dp),
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Checkbox(

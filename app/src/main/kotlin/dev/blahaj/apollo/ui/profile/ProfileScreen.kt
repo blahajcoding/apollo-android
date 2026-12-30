@@ -5,7 +5,15 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import dev.blahaj.apollo.ui.theme.reducedMotion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.asPaddingValues
@@ -881,15 +889,29 @@ private fun ProfileButtons(
     onCancelRequest: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val reduced = reducedMotion()
+    val motion = MaterialTheme.motionScheme
+    AnimatedContent(
+        targetState = if (self) null else relation,
+        transitionSpec = {
+            if (reduced) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                (fadeIn(motion.fastEffectsSpec()) + scaleIn(initialScale = 0.95f, animationSpec = motion.fastSpatialSpec())) togetherWith
+                    fadeOut(motion.fastEffectsSpec())
+            }
+        },
+        label = "profileRelationButtons",
+    ) { targetRelation ->
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when {
-            self -> {
+            targetRelation == null -> {
                 Button(shapes = ButtonDefaults.shapes(), onClick = onEdit) { Text("Edit") }
             }
-            relation == FriendRelation.Friend -> {
+            targetRelation == FriendRelation.Friend -> {
                 Box {
                     FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = { onFriendsMenu(true) }) {
                         Icon(
@@ -918,17 +940,18 @@ private fun ProfileButtons(
                     Button(shapes = ButtonDefaults.shapes(), onClick = onMessage) { Text("Message") }
                 }
             }
-            relation == FriendRelation.Incoming -> {
+            targetRelation == FriendRelation.Incoming -> {
                 Button(shapes = ButtonDefaults.shapes(), onClick = onAcceptFriend) { Text("Accept") }
                 FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = onDeclineFriend) { Text("Decline") }
             }
-            relation == FriendRelation.Outgoing -> {
+            targetRelation == FriendRelation.Outgoing -> {
                 FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = onCancelRequest) { Text("Requested") }
             }
             else -> {
                 Button(shapes = ButtonDefaults.shapes(), onClick = onAddFriend) { Text("Add friend") }
             }
         }
+    }
     }
 }
 

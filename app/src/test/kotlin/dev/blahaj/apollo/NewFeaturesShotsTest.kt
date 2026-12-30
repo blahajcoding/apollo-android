@@ -34,6 +34,11 @@ import dev.blahaj.apollo.ui.events.EditEventSheet
 import dev.blahaj.apollo.ui.home.BlastSheet
 import dev.blahaj.apollo.ui.nav.Tab
 import dev.blahaj.apollo.ui.nav.TabBackHost
+import dev.blahaj.apollo.client.AppState
+import dev.blahaj.apollo.client.ProfileDetailResponse
+import dev.blahaj.apollo.client.Story
+import dev.blahaj.apollo.ui.profile.ProfileContent
+import dev.blahaj.apollo.ui.profile.ProfileUiState
 import dev.blahaj.apollo.ui.search.NewChatSheet
 import dev.blahaj.apollo.ui.theme.ApolloTheme
 import java.io.ByteArrayOutputStream
@@ -254,5 +259,55 @@ class NewFeaturesShotsTest : ScreenshotTest() {
         compose.onNodeWithText("New chat").assertIsDisplayed()
         compose.onNodeWithText("Start chat").assertIsDisplayed()
         maybeCapture("new-chat-sheet")
+    }
+    @Test
+    fun profileScreenRendersWithButtonsBelowFriendsCounter() {
+        val me = UserProfile(id = "me-1", name = "Casey Morgan", username = "casey")
+        val friend = UserProfile(
+            id = "f-1",
+            name = "Alex Rivera",
+            username = "alex",
+            age = 24,
+            verified = true,
+            canMessage = true,
+        )
+        val pinned = Story(
+            id = "pin-1",
+            author = friend.id,
+            text = "Golden hour at the park",
+            created = ApolloTime(1_798_500_000L),
+            public = true,
+        )
+        val detail = ProfileDetailResponse(
+            profile = friend,
+            bio = "Designing playful things and collecting vintage synths.",
+            friendCount = 42,
+            canMessage = true,
+            pins = listOf(pinned),
+        )
+        val appState = AppState(
+            friends = listOf(friend),
+        )
+        val repo = DemoApolloRepository(CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+        compose.setContent {
+            ApolloTheme {
+                CompositionLocalProvider(LocalRepo provides repo) {
+                    ProfileContent(
+                        state = ProfileUiState(
+                            userId = friend.id,
+                            me = me,
+                            detail = detail,
+                            appState = appState,
+                        ),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Alex Rivera").assertIsDisplayed()
+        compose.onNodeWithText("42 friends").assertIsDisplayed()
+        compose.onNodeWithText("Friends").assertIsDisplayed()
+        compose.onNodeWithText("Message").assertIsDisplayed()
+        maybeCapture("profile")
     }
 }
