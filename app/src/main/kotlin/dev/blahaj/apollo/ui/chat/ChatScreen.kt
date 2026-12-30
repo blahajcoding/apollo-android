@@ -140,7 +140,13 @@ import dev.blahaj.apollo.client.Message
 import dev.blahaj.apollo.client.MessageQuote
 import dev.blahaj.apollo.client.MessageReaction
 import dev.blahaj.apollo.client.Room
+import dev.blahaj.apollo.client.NOTO_EMOJI_GIFS
+import dev.blahaj.apollo.client.UserMention
 import dev.blahaj.apollo.client.UserProfile
+import dev.blahaj.apollo.client.giphyMediaUrl
+import dev.blahaj.apollo.client.notoGifUrl
+import dev.blahaj.apollo.data.SettingsStore
+import dev.blahaj.apollo.ui.components.ReportSheet
 import dev.blahaj.apollo.data.ApolloRepository
 import dev.blahaj.apollo.data.GroupPosition
 import dev.blahaj.apollo.data.PendingMessage
@@ -196,8 +202,11 @@ private const val TYPING_IDLE_MS = 5_000L
 
 /** Plays the video of a message. */
 private val LocalOpenVideo = staticCompositionLocalOf<(Long) -> Unit> { {} }
+internal val LocalOpenPhoto = staticCompositionLocalOf<(Long?, ChatPhotoSource) -> Unit> { { _, _ -> } }
+internal val LocalOpenSnap = staticCompositionLocalOf<(Long) -> Unit> { {} }
+internal val LocalOpenedSnapSeqs = staticCompositionLocalOf<Set<Long>> { emptySet() }
 
-private sealed interface ChatPhotoSource {
+sealed interface ChatPhotoSource {
     data class Url(val url: String) : ChatPhotoSource
     data class Base64(val data: String) : ChatPhotoSource
     data class Bytes(val bytes: ByteArray) : ChatPhotoSource
@@ -264,6 +273,16 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     var selectedSeq by remember { mutableStateOf<Long?>(null) }
     var replyToSeq by rememberSaveable(roomId) { mutableStateOf<Long?>(null) }
     var unsendConfirmSeq by remember { mutableStateOf<Long?>(null) }
+    var viewingPhoto by remember(roomId) { mutableStateOf<Pair<Long?, ChatPhotoSource>?>(null) }
+    var viewingSnapBytes by remember(roomId) { mutableStateOf<ByteArray?>(null) }
+    var downloadingPhoto by remember(roomId) { mutableStateOf(false) }
+    val openedSnapSeqs = remember(roomId) { mutableStateListOf<Long>() }
+    var showGifPicker by remember(roomId) { mutableStateOf(false) }
+    var reportingSeq by remember(roomId) { mutableStateOf<Long?>(null) }
+    var sendingReport by remember(roomId) { mutableStateOf(false) }
+    val receiptSentSeqs = remember(roomId) { mutableSetOf<Long>() }
+    val settingsStore = remember(context) { (context.applicationContext as? dev.blahaj.apollo.ApolloApp)?.graph?.settings }
+    val giphyApiKey by (settingsStore?.giphyApiKey?.collectAsStateWithLifecycle() ?: remember { mutableStateOf("") })
     var highlightSeq by remember { mutableStateOf<Long?>(null) }
     var showNewMessages by remember { mutableStateOf(false) }
     var handledSeq by rememberSaveable(roomId) { mutableStateOf<Long?>(null) }
@@ -558,8 +577,27 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         input = ""
         replyToSeq = null
         selectedSeq = null
+        val knownProfiles = buildList {
+            room?.members?.mapNotNull { it.profile }?.let(::addAll)
+            state?.friends?.let(::addAll)
+        }.distinctBy { it.id }
+        val mentioned = Regex("@([A-Za-z0-9_.]{3,24})")
+            .findAll(body)
+            .map { it.groupValues[1].lowercase() }
+            .distinct()
+            .mapNotNull { handle ->
+                knownProfiles.firstOrNull { it.username?.equals(handle, ignoreCase = true) == true }
+                    ?.let { p -> UserMention(id = p.id, username = p.username ?: handle) }
+            }
+            .toList()
         scope.launch {
-            repo.sendMessage(roomId, text = body, reply = reply, clientId = clientId).onFailure { sendFailed(clientId, it) }
+            repo.sendMessage(
+                roomId = roomId,
+                text = body,
+                reply = reply,
+                mentions = mentioned.takeIf { it.isNotEmpty() },
+                clientId = clientId,
+            ).onFailure { sendFailed(clientId, it) }
         }
     }
 
@@ -706,11 +744,43 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     PageBackHandler(enabled = selectedSeq != null) { selectedSeq = null }
     PageBackHandler(enabled = voice.recording.phase != RecordingPhase.Idle) { voice.recording.cancel() }
 
+    LaunchedEffect(messages, state?.receiptRoutes, state?.chatActivity?.receipts, currentMe.id) {
+        if (state?.receiptRoutes != true || state?.chatActivity?.receipts == false) return@LaunchedEffect
+        val incoming = messages.filter { it.sender != currentMe.id && it.seq > 0L && it.seq !in receiptSentSeqs }
+        if (incoming.isEmpty()) return@LaunchedEffect
+        val seqs = incoming.map { it.seq }
+        receiptSentSeqs.addAll(seqs)
+        repo.sendDeliveryReceipts(seqs)
+        repo.sendReadReceipts(roomId, seqs)
+    }
+
+    val openPhoto: (Long?, ChatPhotoSource) -> Unit = { photoSeq, source ->
+        viewingPhoto = photoSeq to source
+    }
+    val openSnap: (Long) -> Unit = { snapSeq ->
+        scope.launch {
+            repo.openViewOncePhoto(snapSeq)
+                .onSuccess { photo ->
+                    if (snapSeq !in openedSnapSeqs) openedSnapSeqs.add(snapSeq)
+                    viewingSnapBytes = photo.data
+                }
+                .onFailure { err ->
+                    snackbar.show(err.userMessage())
+                }
+        }
+    }
+
     val openVideo: (Long) -> Unit = { videoSeq ->
         playback.pause()
         if (repo.messageVideoUrl(videoSeq) != null) navigator.go(Route.ChatVideo(videoSeq)) else snackbar.show("Demo videos can't be played")
     }
-    CompositionLocalProvider(LocalVoicePlayback provides playback, LocalOpenVideo provides openVideo) {
+    CompositionLocalProvider(
+        LocalVoicePlayback provides playback,
+        LocalOpenVideo provides openVideo,
+        LocalOpenPhoto provides openPhoto,
+        LocalOpenSnap provides openSnap,
+        LocalOpenedSnapSeqs provides openedSnapSeqs.toSet(),
+    ) {
         ChatContent(
             room = room,
             me = currentMe,
@@ -736,7 +806,7 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
             },
             onGifUnsupported = {
                 attachMenuOpen = false
-                unsupported.show("GIF search", "GIF search isn't available on Android yet.")
+                showGifPicker = true
             },
             onPlanEvent = {
                 attachMenuOpen = false
@@ -756,10 +826,16 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
                     ChatMenuAction.ClearChat -> if (messages.isEmpty()) snackbar.show("There are no messages to clear") else askClear = true
                     ChatMenuAction.NewEvent -> navigator.go(Route.NewEvent(invitee = otherId))
                     ChatMenuAction.Mute -> muting = true
-                    ChatMenuAction.Report -> unsupported.show(
-                        "Report messages",
-                        "Reports can't be sent from Android yet. To reach Apollo's review team, report this message in the iPhone app.",
-                    )
+                    ChatMenuAction.Report -> {
+                        val latestOther = messages.lastOrNull { it.sender != currentMe.id && it.seq > 0L }
+                        if (state?.canReportMessages == false) {
+                            snackbar.show("Message reporting isn't available right now.")
+                        } else if (latestOther != null) {
+                            reportingSeq = latestOther.seq
+                        } else {
+                            snackbar.show("Long-press a message to report it.")
+                        }
+                    }
                     ChatMenuAction.Block -> if (room.group != null) {
                         pickingMember = true
                     } else {
@@ -796,11 +872,13 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
             },
             onDismissUnsend = { unsendConfirmSeq = null },
             onReport = {
+                val target = selectedSeq
                 selectedSeq = null
-                unsupported.show(
-                    "Report messages",
-                    "Reports can't be sent from Android yet. To reach Apollo's review team, report this message in the iPhone app.",
-                )
+                if (state?.canReportMessages == false) {
+                    snackbar.show("Message reporting isn't available right now.")
+                } else if (target != null) {
+                    reportingSeq = target
+                }
             },
             onRetryPending = { clientId -> retryPendingMessage(clientId) },
             onDeletePending = { clientId -> repo.discardPending(roomId, clientId) },
@@ -834,6 +912,109 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
             onDismiss = { askLeave = false },
         )
     }
+    val activePhoto = viewingPhoto
+    if (activePhoto != null) {
+        val (photoSeq, photoSource) = activePhoto
+        suspend fun resolveBytes(): ByteArray? = when (photoSource) {
+            is ChatPhotoSource.Bytes -> photoSource.bytes
+            is ChatPhotoSource.Base64 -> runCatching {
+                Base64.getDecoder().decode(photoSource.data.substringAfter("base64,", photoSource.data))
+            }.getOrNull()
+            is ChatPhotoSource.Url -> photoSeq?.let { repo.getMessagePhoto(it).getOrNull()?.data }
+        }
+        ChatPhotoViewerDialog(
+            photoSource = photoSource,
+            viewOnce = false,
+            downloading = downloadingPhoto,
+            onClose = { viewingPhoto = null },
+            onDownload = {
+                downloadingPhoto = true
+                scope.launch {
+                    val bytes = resolveBytes()
+                    if (bytes == null) {
+                        downloadingPhoto = false
+                        snackbar.show("Couldn't download photo.")
+                    } else {
+                        saveChatPhotoToGallery(context, bytes)
+                            .onSuccess { snackbar.show("Saved to Pictures/Apollo") }
+                            .onFailure { snackbar.show(it.userMessage()) }
+                        downloadingPhoto = false
+                    }
+                }
+            },
+            onShare = {
+                downloadingPhoto = true
+                scope.launch {
+                    val bytes = resolveBytes()
+                    if (bytes == null) {
+                        downloadingPhoto = false
+                        snackbar.show("Couldn't share photo.")
+                    } else {
+                        shareChatPhoto(context, bytes, photoSeq)
+                            .onFailure { snackbar.show(it.userMessage()) }
+                        downloadingPhoto = false
+                    }
+                }
+            },
+        )
+    }
+
+    val activeSnap = viewingSnapBytes
+    if (activeSnap != null) {
+        ChatPhotoViewerDialog(
+            photoSource = ChatPhotoSource.Bytes(activeSnap),
+            viewOnce = true,
+            onClose = { viewingSnapBytes = null },
+            onDownload = null,
+            onShare = null,
+        )
+    }
+
+    if (showGifPicker) {
+        GifPickerSheet(
+            repo = repo,
+            giphyApiKey = giphyApiKey,
+            onSaveGiphyKey = { key -> scope.launch { settingsStore?.setGiphyApiKey(key) } },
+            onPickGif = { gif ->
+                showGifPicker = false
+                val reply = replyToSeq?.let { targetSeq ->
+                    messages.firstOrNull { it.seq == targetSeq }?.let(::messageToQuote)
+                }
+                val clientId = UUID.randomUUID().toString()
+                replyToSeq = null
+                scope.launch {
+                    repo.sendMessage(roomId, gifId = gif.id, reply = reply, clientId = clientId)
+                        .onFailure { sendFailed(clientId, it) }
+                }
+            },
+            onDismiss = { showGifPicker = false },
+        )
+    }
+
+    val reportSeq = reportingSeq
+    if (reportSeq != null) {
+        ReportSheet(
+            title = "Report message",
+            submitting = sendingReport,
+            onSubmit = { reason ->
+                sendingReport = true
+                scope.launch {
+                    repo.reportMessage(reportSeq, reason)
+                        .onSuccess {
+                            sendingReport = false
+                            reportingSeq = null
+                            snackbar.show("Report sent")
+                        }
+                        .onFailure { err ->
+                            sendingReport = false
+                            snackbar.show(err.userMessage())
+                        }
+                }
+            },
+            onDismiss = { if (!sendingReport) reportingSeq = null },
+        )
+    }
+
     if (muting) NotificationsSheet(room, currentMe, state?.friends.orEmpty(), now, onDismiss = { muting = false })
     if (askClear) ClearChatDialog(room, roomTitle(room, currentMe, state?.friends.orEmpty()), onDismiss = { askClear = false })
     if (pickingMember) {
@@ -1370,7 +1551,7 @@ private val DirectChatMenu = listOf(
     ),
     listOf(
         ChatMenuItem(ChatMenuAction.Mute, "Notifications", R.drawable.ic_notifications),
-        ChatMenuItem(ChatMenuAction.Report, "Report", R.drawable.ic_flag, unsupported = true),
+        ChatMenuItem(ChatMenuAction.Report, "Report", R.drawable.ic_flag),
     ),
     listOf(
         ChatMenuItem(ChatMenuAction.ClearChat, "Clear chat", R.drawable.ic_delete, destructive = true),
@@ -1544,6 +1725,7 @@ private data class BubbleSpec(
     val voice: VoiceSource? = null,
     /** The message whose video can be played; a video on its way has none yet. */
     val videoSeq: Long? = null,
+    val photoSeq: Long? = null,
     val sending: Boolean = false,
 )
 
@@ -1563,6 +1745,7 @@ private fun bubbleSpecFor(message: Message, reactions: List<MessageReaction>, ph
     edited = (message.editCount ?: 0) > 0,
     voice = message.voiceDuration?.let { VoiceSource("m-${message.seq}", message.seq) },
     videoSeq = message.videoDuration?.let { message.seq },
+    photoSeq = message.seq,
     // A snap is only for the person who opens it, so its photo is never downloaded here.
     photoSource = photoSourceFor(message.image)
         ?: photoUrl?.takeIf { message.image != null && message.snap != true }?.let { ChatPhotoSource.Url(it) },
@@ -2007,12 +2190,46 @@ private fun BubbleContent(
         } else if (mediaKind == MediaKind.Video) {
             VideoTile(spec, onLongPress)
             if (!spec.text.isNullOrBlank()) Spacer(Modifier.height(6.dp))
-        } else if (mediaKind != null) {
-            MediaTile(
-                kind = mediaKind,
-                label = mediaTileLabel(mediaKind, spec.voiceDuration, spec.videoDuration, spec.expired, spec.snap),
-                photoSource = spec.photoSource,
+        } else if (mediaKind == MediaKind.Photo && spec.snap == true) {
+            val openedSeqs = LocalOpenedSnapSeqs.current
+            val openSnapAction = LocalOpenSnap.current
+            val isOpened = spec.expired == true || (spec.photoSeq != null && spec.photoSeq in openedSeqs)
+            val canOpen = !mine && !isOpened && spec.photoSeq != null
+            ViewOnceTile(
+                opened = isOpened,
+                mine = mine,
+                onClick = if (canOpen) ({ openSnapAction(spec.photoSeq!!) }) else null,
             )
+            if (!spec.text.isNullOrBlank()) Spacer(Modifier.height(6.dp))
+        } else if (mediaKind == MediaKind.Gif && spec.gifId != null) {
+            GifTile(gifId = spec.gifId)
+            if (!spec.text.isNullOrBlank()) Spacer(Modifier.height(6.dp))
+        } else if (mediaKind != null) {
+            val openPhotoAction = LocalOpenPhoto.current
+            val haptics = LocalHapticFeedback.current
+            val tapPhoto = if (mediaKind == MediaKind.Photo && spec.photoSource != null) {
+                Modifier.combinedClickable(
+                    role = Role.Button,
+                    onClickLabel = "View full photo",
+                    onLongClickLabel = "Open message actions",
+                    onLongClick = onLongPress?.let {
+                        {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            it()
+                        }
+                    },
+                    onClick = { openPhotoAction(spec.photoSeq, spec.photoSource) },
+                )
+            } else {
+                Modifier
+            }
+            Box(modifier = Modifier.clip(RoundedCornerShape(20.dp)).then(tapPhoto)) {
+                MediaTile(
+                    kind = mediaKind,
+                    label = mediaTileLabel(mediaKind, spec.voiceDuration, spec.videoDuration, spec.expired, spec.snap),
+                    photoSource = spec.photoSource,
+                )
+            }
             if (!spec.text.isNullOrBlank()) Spacer(Modifier.height(6.dp))
         }
         if (!spec.text.isNullOrBlank()) {
@@ -2095,6 +2312,76 @@ private fun VideoTile(spec: BubbleSpec, onLongPress: (() -> Unit)?) {
             PlayBadge()
         }
         DurationChip(seconds, Modifier.align(Alignment.BottomStart).padding(8.dp).clearAndSetSemantics { })
+    }
+}
+
+@Composable
+private fun ViewOnceTile(
+    opened: Boolean,
+    mine: Boolean,
+    onClick: (() -> Unit)?,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(scheme.surfaceContainerHighest)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = painterResource(if (opened) R.drawable.ic_visibility_off else R.drawable.ic_visibility),
+            contentDescription = null,
+            tint = if (opened) scheme.onSurfaceVariant else scheme.primary,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(
+                text = "View-once photo",
+                style = MaterialTheme.typography.titleSmall,
+                color = scheme.onSurface,
+            )
+            Text(
+                text = when {
+                    opened -> "Opened"
+                    mine -> "Sent · View once"
+                    else -> "Tap to view once"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GifTile(gifId: String) {
+    val scheme = MaterialTheme.colorScheme
+    val url = remember(gifId) { notoGifUrl(gifId) ?: giphyMediaUrl(gifId) }
+    val notoEmoji = remember(gifId) { NOTO_EMOJI_GIFS.firstOrNull { it.id == gifId }?.emoji }
+    var failed by remember(gifId) { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .size(width = 160.dp, height = 140.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(scheme.surfaceContainerHighest),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (url != null && !failed) {
+            AsyncImage(
+                model = url,
+                contentDescription = "GIF",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().padding(8.dp),
+                onError = { failed = true },
+            )
+        } else if (notoEmoji != null) {
+            Text(text = notoEmoji, fontSize = 56.sp)
+        } else {
+            MediaFallback(kind = MediaKind.Gif, label = "GIF")
+        }
     }
 }
 
@@ -2324,8 +2611,6 @@ private fun MessageActionMenu(
                 text = { Text("Report") },
                 shape = MenuDefaults.itemShape(index, count).shape,
                 leadingIcon = { Icon(painterResource(R.drawable.ic_flag), contentDescription = null) },
-                trailingContent = { UnsupportedIcon() },
-                colors = unsupportedColors,
             )
         }
     }
@@ -2603,8 +2888,6 @@ fun ChatAttachMenuPanel(
                 text = { Text("GIF") },
                 shape = MenuDefaults.itemShape(1, 3).shape,
                 leadingIcon = { Icon(painterResource(R.drawable.ic_gif_box), contentDescription = null) },
-                trailingContent = { UnsupportedIcon() },
-                colors = unsupportedColors,
             )
             DropdownMenuItem(
                 onClick = onPlanEvent,
