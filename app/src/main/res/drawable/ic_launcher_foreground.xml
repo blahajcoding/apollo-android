@@ -1,17 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The two speech bubbles. 46dp wide and centred, inside the 66dp that every launcher shape shows. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:pathData="M54,34 A20,20 0 1,1 54,74 A20,20 0 1,1 54,34 Z"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="5"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:fillColor="@android:color/transparent" />
-    <path
-        android:pathData="M72.4,29.1 A6.5,6.5 0 1,1 72.4,42.1 A6.5,6.5 0 1,1 72.4,29.1 Z"
-        android:fillColor="#FFFFFFFF" />
+    <group
+        android:scaleX="0.26"
+        android:scaleY="0.26"
+        android:translateX="21.16"
+        android:translateY="20.95">
+        <path
+            android:pathData="M200.963 97.3171C202.25 98.7613 203.467 100.261 204.605 101.826C211.281 111.001 214.618 121.83 214.618 134.313V134.539C214.618 146.948 211.281 157.739 204.605 166.914C200.761 172.199 196.066 176.802 190.529 180.74C191.605 184.704 193.485 187.445 196.185 190.981C199.074 194.764 198.913 200.191 192.213 200.192C185.078 200.192 176.219 195.702 169.256 191.192C159.388 194.331 148.447 195.905 136.43 195.905C121.056 195.905 107.518 193.386 95.8178 188.347C90.4045 185.996 85.5355 183.209 81.2 180C92.4349 183.867 104.835 185.752 118.318 185.752C134.464 185.752 148.994 183.108 161.754 177.616C174.562 172.135 184.889 164.267 192.424 153.91C200.087 143.376 203.818 131.02 203.818 117.167V116.942C203.818 110.015 202.873 103.461 200.963 97.3171Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="0"
+                    android:startY="97.3171"
+                    android:endX="0"
+                    android:endY="200.192"
+                    android:startColor="#66FFFFFF"
+                    android:endColor="#52FFFFFF" />
+            </aapt:attr>
+        </path>
+        <path
+            android:fillAlpha="0.95"
+            android:pathData="M116.188 54C131.563 54 145.1 56.5193 156.8 61.5579C168.575 66.5965 177.8 73.7032 184.475 82.878C191.15 92.053 194.488 102.882 194.488 115.366V115.591C194.488 128 191.15 138.792 184.475 147.966C177.8 157.141 168.575 164.286 156.8 169.4C145.1 174.438 131.563 176.957 116.188 176.957C104.169 176.957 93.2272 175.381 83.3586 172.241C76.3958 176.75 67.5397 181.244 60.4051 181.244C53.7046 181.244 53.5436 175.816 56.4324 172.033C59.1335 168.497 61.0098 165.754 62.0855 161.789C56.5508 157.852 51.8562 153.25 48.0125 147.966C41.3375 138.792 38 128 38 115.591V115.366C38 102.882 41.3375 92.053 48.0125 82.878C54.6875 73.7032 63.9125 66.5965 75.6877 61.5579C87.4626 56.5193 100.963 54 116.188 54Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="0"
+                    android:startY="54"
+                    android:endX="0"
+                    android:endY="181.244"
+                    android:startColor="#FFFFFFFF"
+                    android:endColor="#A3FFFFFF" />
+            </aapt:attr>
+        </path>
+    </group>
 </vector>
