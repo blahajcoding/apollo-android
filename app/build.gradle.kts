@@ -97,3 +97,8 @@ dependencies {
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.coroutines.test)
 }
+
+// Also check JVM modules before building the app, including release builds.
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn(":apollo-client:checkAndroidCompatibility")
+}
