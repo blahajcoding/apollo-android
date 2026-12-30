@@ -1,5 +1,8 @@
 package dev.blahaj.apollo.ui.chat
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
 import androidx.compose.runtime.CompositionLocalProvider
@@ -33,6 +36,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -160,6 +164,7 @@ import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.LocalSnackbar
 import dev.blahaj.apollo.ui.LocalUnsupported
 import dev.blahaj.apollo.ui.components.Avatar
+import dev.blahaj.apollo.ui.components.m3PressScale
 import dev.blahaj.apollo.ui.components.CenterLoading
 import dev.blahaj.apollo.ui.components.ConfirmDialog
 import dev.blahaj.apollo.ui.components.DemoChip
@@ -2485,15 +2490,32 @@ private fun ReactionChip(
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val background = if (reaction.mine) scheme.secondaryContainer else scheme.surfaceContainerHighest
-    val content = if (reaction.mine) scheme.onSecondaryContainer else scheme.onSurface
+    val motion = MaterialTheme.motionScheme
+    val interaction = remember { MutableInteractionSource() }
+    val background by animateColorAsState(
+        targetValue = if (reaction.mine) scheme.secondaryContainer else scheme.surfaceContainerHighest,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "reactionBg",
+    )
+    val content by animateColorAsState(
+        targetValue = if (reaction.mine) scheme.onSecondaryContainer else scheme.onSurface,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "reactionFg",
+    )
     Row(
         modifier = Modifier
+            .m3PressScale(interaction)
+            .animateContentSize(animationSpec = motion.fastSpatialSpec())
             .height(32.dp)
             .clip(CircleShape)
             .background(background)
             .border(2.dp, scheme.surface, CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -4,7 +4,15 @@ package dev.blahaj.apollo.ui.stories
 
 import android.graphics.Bitmap
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -85,6 +93,7 @@ import dev.blahaj.apollo.ui.components.NameWithBadge
 import dev.blahaj.apollo.ui.theme.EmberStops
 import dev.blahaj.apollo.ui.theme.MediaColors
 import dev.blahaj.apollo.ui.theme.emberBrush
+import dev.blahaj.apollo.ui.theme.reducedMotion
 
 sealed interface StoryMediaUi {
     data object Background : StoryMediaUi
@@ -284,34 +293,50 @@ fun StoryViewerContent(
             },
     ) {
         val cornerRadius = RoundedCornerShape((28f + 20f * dismissProgress).dp)
-        val isEmber = story.image == null && !story.video
-        if (isEmber) {
-            EmberBackdrop(story, topText = state.poll != null, modifier = Modifier.fillMaxSize())
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black),
-                contentAlignment = Alignment.Center,
-            ) {
-                BoxWithConstraints(
+        val reduced = reducedMotion()
+        val motion = MaterialTheme.motionScheme
+        AnimatedContent(
+            targetState = story.id,
+            transitionSpec = {
+                if (reduced) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    (fadeIn(motion.fastEffectsSpec()) + slideInHorizontally(motion.defaultSpatialSpec()) { it / 16 }) togetherWith
+                        fadeOut(motion.fastEffectsSpec())
+                }
+            },
+            label = "storyMediaTransition",
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            val isEmber = story.image == null && !story.video
+            if (isEmber) {
+                EmberBackdrop(story, topText = state.poll != null, modifier = Modifier.fillMaxSize())
+            } else {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(9f / 16f)
-                        .clip(cornerRadius)
+                        .fillMaxSize()
                         .background(Color.Black),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    MediaLayer(
-                        state = state,
-                        story = story,
-                        callbacks = callbacks,
-                        modifier = Modifier.fillMaxSize(),
-                        frameWidth = maxWidth,
-                        frameHeight = maxHeight,
-                        cornerRadius = cornerRadius,
-                        blurred = state.media is StoryMediaUi.Loading || state.media is StoryMediaUi.Error,
-                        videoPlayer = videoPlayer,
-                    )
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(9f / 16f)
+                            .clip(cornerRadius)
+                            .background(Color.Black),
+                    ) {
+                        MediaLayer(
+                            state = state,
+                            story = story,
+                            callbacks = callbacks,
+                            modifier = Modifier.fillMaxSize(),
+                            frameWidth = maxWidth,
+                            frameHeight = maxHeight,
+                            cornerRadius = cornerRadius,
+                            blurred = state.media is StoryMediaUi.Loading || state.media is StoryMediaUi.Error,
+                            videoPlayer = videoPlayer,
+                        )
+                    }
                 }
             }
         }
@@ -520,16 +545,26 @@ fun StoryViewerContent(
                     )
                 }
                 val vote = story.vote ?: 0
+                val upvoteTint by animateColorAsState(
+                    targetValue = if (vote > 0) MediaColors.upvote else Color.White,
+                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                    label = "storyUpvoteTint",
+                )
+                val downvoteTint by animateColorAsState(
+                    targetValue = if (vote < 0) MediaColors.downvote else Color.White,
+                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                    label = "storyDownvoteTint",
+                )
                 MediaCircleButton(
                     icon = R.drawable.ic_keyboard_arrow_up,
                     label = if (vote > 0) "Remove upvote" else "Upvote",
-                    tint = if (vote > 0) MediaColors.upvote else Color.White,
+                    tint = upvoteTint,
                     onClick = callbacks.onUpvote,
                 )
                 MediaCircleButton(
                     icon = R.drawable.ic_keyboard_arrow_down,
                     label = if (vote < 0) "Remove downvote" else "Downvote",
-                    tint = if (vote < 0) MediaColors.downvote else Color.White,
+                    tint = downvoteTint,
                     onClick = callbacks.onDownvote,
                 )
             }
