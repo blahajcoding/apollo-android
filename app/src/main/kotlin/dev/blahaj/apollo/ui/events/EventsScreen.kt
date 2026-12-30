@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.remember
 import dev.blahaj.apollo.ui.components.m3PressScale
+import dev.blahaj.apollo.ui.nav.ColumnsThatFit
+import dev.blahaj.apollo.ui.nav.toolbarClearance
 import dev.blahaj.apollo.ui.theme.reducedMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -223,7 +225,7 @@ fun EventsContent(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(if (fontScale >= 2f) 1 else 2),
+                        columns = if (fontScale >= 2f) ColumnsThatFit(360.dp, atLeast = 1) else ColumnsThatFit(180.dp, atLeast = 2),
                         state = gridState,
                         modifier = Modifier
                             .fillMaxSize()
@@ -232,7 +234,7 @@ fun EventsContent(
                             start = 16.dp,
                             end = 16.dp,
                             top = 8.dp,
-                            bottom = Space.toolbarClearance + navBottom,
+                            bottom = toolbarClearance + navBottom,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),

@@ -38,6 +38,7 @@ import dev.blahaj.apollo.ui.components.DemoChip
 import dev.blahaj.apollo.ui.components.SegIcon
 import dev.blahaj.apollo.ui.components.SegItem
 import dev.blahaj.apollo.ui.components.SectionHeader
+import dev.blahaj.apollo.ui.nav.pagePadding
 
 data class AboutUiState(
     val isDemo: Boolean = false,
@@ -111,7 +112,7 @@ fun AboutContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(inner),
-            contentPadding = PaddingValues(bottom = 32.dp),
+            contentPadding = pagePadding(bottom = 32.dp),
         ) {
             item {
                 Column(modifier = Modifier.padding(16.dp)) {

@@ -64,6 +64,7 @@ import dev.blahaj.apollo.ui.components.SegItem
 import dev.blahaj.apollo.ui.components.UnsupportedIcon
 import dev.blahaj.apollo.data.release
 import dev.blahaj.apollo.ui.nav.Route
+import dev.blahaj.apollo.ui.nav.pagePadding
 import kotlinx.coroutines.launch
 
 data class SettingsUiState(
@@ -265,7 +266,7 @@ fun SettingsContent(
                 )
                 else -> LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 32.dp),
+                    contentPadding = pagePadding(bottom = 32.dp),
                 ) {
                     item {
                         Surface(

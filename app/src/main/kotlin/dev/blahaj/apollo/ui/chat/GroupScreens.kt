@@ -84,6 +84,7 @@ import dev.blahaj.apollo.ui.events.FriendPickerSheet
 import dev.blahaj.apollo.ui.home.rememberNow
 import dev.blahaj.apollo.ui.nav.PageBackHandler
 import dev.blahaj.apollo.ui.nav.Route
+import dev.blahaj.apollo.ui.nav.pageInset
 import dev.blahaj.apollo.ui.profile.ImageProcessing
 import dev.blahaj.apollo.ui.profile.PhotoCache
 import dev.blahaj.apollo.ui.stories.peopleNames
@@ -334,7 +335,7 @@ fun GroupDetailsContent(
                 .fillMaxSize()
                 .padding(inner)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = pageInset + 16.dp)
                 .padding(bottom = 32.dp),
         ) {
             Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -582,7 +583,7 @@ fun EditGroupContent(
                 .padding(inner)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = pageInset + 16.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(modifier = Modifier.size(128.dp)) {

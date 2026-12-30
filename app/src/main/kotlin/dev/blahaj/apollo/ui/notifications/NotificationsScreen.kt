@@ -82,6 +82,7 @@ import dev.blahaj.apollo.ui.components.SegIcon
 import dev.blahaj.apollo.ui.components.SegItem
 import dev.blahaj.apollo.ui.components.SkeletonRows
 import dev.blahaj.apollo.ui.home.rememberNow
+import dev.blahaj.apollo.ui.nav.pagePadding
 import kotlinx.coroutines.launch
 
 @Composable
@@ -353,7 +354,7 @@ fun NotificationsContent(
                                 .fillMaxSize()
                                 .nestedScroll(scrollBehavior.nestedScrollConnection),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
-                            contentPadding = PaddingValues(bottom = 24.dp + navBottom),
+                            contentPadding = pagePadding(bottom = 24.dp + navBottom),
                         ) {
                         if (incoming.isNotEmpty()) {
                             item(key = "requests-header") {

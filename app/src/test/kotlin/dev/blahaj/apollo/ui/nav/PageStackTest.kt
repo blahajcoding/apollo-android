@@ -41,7 +41,7 @@ class PageStackTest : ScreenshotTest() {
         compose.setContent {
             ApolloTheme {
                 PageStack(
-                    stack = stack.toList(),
+                    stack = stack.withIndex().toList(),
                     motionFor = { PageMotion.Slide },
                     zoomKey = { null },
                     onBack = { stack.removeAt(stack.lastIndex) },
@@ -171,7 +171,7 @@ class PageStackTest : ScreenshotTest() {
         stack.add(Route.Settings)
         compose.setContent {
             ApolloTheme {
-                PageStack(stack.toList(), { PageMotion.Slide }, { null }, onBack = { stack.removeAt(stack.lastIndex) }) { route ->
+                PageStack(stack.withIndex().toList(), { PageMotion.Slide }, { null }, onBack = { stack.removeAt(stack.lastIndex) }) { route ->
                     origins = LocalZoomOrigins.current
                     Box(Modifier.fillMaxSize().zoomOrigin("$route"))
                 }
@@ -205,7 +205,7 @@ class PageStackTest : ScreenshotTest() {
         stack.add(Route.EventDetail("event-1"))
         compose.setContent {
             UiEnv(repo = repo) {
-                PageStack(stack.toList(), { PageMotion.Rise }, { null }, onBack = {}) { route ->
+                PageStack(stack.withIndex().toList(), { PageMotion.Rise }, { null }, onBack = {}) { route ->
                     if (route == Route.Main) HomeScreen(rememberLazyListState()) else EventDetailScreen("event-1")
                 }
             }
@@ -226,7 +226,7 @@ class PageStackTest : ScreenshotTest() {
         stack.add(Route.PhotoEditor("d"))
         compose.setContent {
             ApolloTheme {
-                PageStack(stack.toList(), { PageMotion.Slide }, { null }, onBack = {}) { route ->
+                PageStack(stack.withIndex().toList(), { PageMotion.Slide }, { null }, onBack = {}) { route ->
                     origins = LocalZoomOrigins.current
                     if (route == Route.Main) {
                         Box(Modifier.fillMaxSize().background(Color.DarkGray)) {
@@ -267,7 +267,7 @@ class PageStackTest : ScreenshotTest() {
         compose.setContent {
             ApolloTheme {
                 PageStack(
-                    stack = riseStack.toList(),
+                    stack = riseStack.withIndex().toList(),
                     motionFor = { if (it == Route.Camera) PageMotion.Rise else PageMotion.Slide },
                     zoomKey = { null },
                     onBack = { riseStack.removeAt(riseStack.lastIndex) },

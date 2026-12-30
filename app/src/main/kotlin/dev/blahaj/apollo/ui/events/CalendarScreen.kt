@@ -74,6 +74,8 @@ import dev.blahaj.apollo.ui.components.EventCover
 import dev.blahaj.apollo.ui.components.OfflineBanner
 import dev.blahaj.apollo.ui.components.SegItem
 import dev.blahaj.apollo.ui.nav.Route
+import dev.blahaj.apollo.ui.nav.pagePadding
+import dev.blahaj.apollo.ui.nav.toolbarClearance
 import dev.blahaj.apollo.ui.theme.Space
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
@@ -211,7 +213,7 @@ fun CalendarContent(
                 )
                 else -> LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = Space.toolbarClearance + navBottom),
+                    contentPadding = pagePadding(bottom = toolbarClearance + navBottom),
                 ) {
                     item {
                         Surface(

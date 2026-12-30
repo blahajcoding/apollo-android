@@ -14,6 +14,9 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import dev.blahaj.apollo.ui.nav.pageInset
+import dev.blahaj.apollo.ui.nav.pagePadding
+import dev.blahaj.apollo.ui.nav.toolbarClearance
 import dev.blahaj.apollo.ui.theme.reducedMotion
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -332,7 +335,7 @@ fun SearchContent(
     val layoutDirection = LocalLayoutDirection.current
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val pullState = rememberPullToRefreshState()
-    var newChatOpen by remember { mutableStateOf(false) }
+    var newChatOpen by rememberSaveable { mutableStateOf(false) }
     var joinOpen by rememberSaveable { mutableStateOf(false) }
     val appState = state.state
     val query = state.query
@@ -394,13 +397,13 @@ fun SearchContent(
                 value = query,
                 onValueChange = onQuery,
                 placeholder = if (mode == SearchMode.Groups) "Search chats" else "Name, @handle or group",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = pageInset + 16.dp, vertical = 4.dp),
             )
             ConnectedChoice(
                 options = listOf(Choice("All"), Choice("Unread"), Choice("Groups")),
                 selected = mode.ordinal,
                 onSelect = { index -> onMode(SearchMode.entries[index]) },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = pageInset + 16.dp, vertical = 8.dp),
             )
             when {
                 state.loading -> CenterLoading(modifier = Modifier.fillMaxSize())
@@ -431,7 +434,7 @@ fun SearchContent(
                         modifier = Modifier
                             .fillMaxSize()
                             .nestedScroll(scrollBehavior.nestedScrollConnection),
-                        contentPadding = PaddingValues(bottom = Space.toolbarClearance + navBottom),
+                        contentPadding = pagePadding(bottom = toolbarClearance + navBottom),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                     if (mode == SearchMode.All && trimmed.isEmpty()) {
@@ -860,8 +863,8 @@ internal fun NewChatSheet(
     onJoinGroup: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    var search by remember { mutableStateOf("") }
-    var selected by remember { mutableStateOf(listOf<String>()) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var selected by rememberSaveable { mutableStateOf(listOf<String>()) }
     val filtered = friends.filter { search.isBlank() || queryMatchesProfile(it, search) }
     val selectedFriends = selected.mapNotNull { id -> friends.firstOrNull { it.id == id } }
     ApolloSheet(

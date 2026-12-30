@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -37,6 +39,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.blahaj.apollo.R
+import dev.blahaj.apollo.ui.nav.LocalPaneBack
+import dev.blahaj.apollo.ui.nav.PaneBack
+import dev.blahaj.apollo.ui.nav.pageInset
 import dev.blahaj.apollo.ui.theme.MediaColors
 
 @Composable
@@ -79,11 +84,13 @@ fun ApolloTopBar(
         }
     }
     val navigationIcon: @Composable () -> Unit = {
-        if (onBack != null) {
+        val pane = LocalPaneBack.current
+        val cross = close || pane == PaneBack.Close
+        if (onBack != null && (close || pane != PaneBack.Hidden)) {
             IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
                 Icon(
-                    painter = painterResource(if (close) R.drawable.ic_close else R.drawable.ic_arrow_back),
-                    contentDescription = if (close) "Close" else "Back",
+                    painter = painterResource(if (cross) R.drawable.ic_close else R.drawable.ic_arrow_back),
+                    contentDescription = if (cross) "Close" else "Back",
                 )
             }
         }
@@ -96,6 +103,8 @@ fun ApolloTopBar(
             content = actions,
         )
     }
+    // The bar itself stays as wide as the page; what's in it lines up with the list below.
+    val windowInsets = TopAppBarDefaults.windowInsets.add(WindowInsets(left = pageInset, right = pageInset))
     if (large) {
         LargeFlexibleTopAppBar(
             title = titleContent,
@@ -104,6 +113,7 @@ fun ApolloTopBar(
             navigationIcon = navigationIcon,
             actions = actionsContent,
             colors = colors,
+            windowInsets = windowInsets,
             scrollBehavior = scrollBehavior,
         )
     } else {
@@ -114,6 +124,7 @@ fun ApolloTopBar(
             navigationIcon = navigationIcon,
             actions = actionsContent,
             colors = colors,
+            windowInsets = windowInsets,
             scrollBehavior = scrollBehavior,
         )
     }

@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -76,6 +77,7 @@ fun TabBackHost(
     enabled: Boolean,
     onPopTab: () -> Unit,
     modifier: Modifier = Modifier,
+    stateHolder: SaveableStateHolder = rememberSaveableStateHolder(),
     content: @Composable (Tab) -> Unit,
 ) {
     val currentTab = history.lastOrNull() ?: Tab.Chats
@@ -88,7 +90,6 @@ fun TabBackHost(
         view.rootWindowInsets?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f
     }
 
-    val stateHolder = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
     val currentOnPopTab by rememberUpdatedState(onPopTab)
     val backProgress = remember { Animatable(0f) }

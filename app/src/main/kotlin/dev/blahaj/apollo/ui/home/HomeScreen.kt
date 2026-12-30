@@ -8,6 +8,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.unit.sp
+import dev.blahaj.apollo.ui.nav.LocalOpenPage
+import dev.blahaj.apollo.ui.nav.toolbarClearance
 import dev.blahaj.apollo.ui.theme.reducedMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -394,6 +398,8 @@ fun HomeContent(
                         Text(
                             text = "apollo",
                             style = WordmarkStyle,
+                            // Half of a small foldable is too narrow for the full size.
+                            autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = WordmarkStyle.fontSize),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -510,7 +516,7 @@ fun HomeContent(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                         contentPadding = PaddingValues(
-                            bottom = Space.toolbarClearance + navBottom,
+                            bottom = toolbarClearance + navBottom,
                         ),
                     ) {
                         if (hasStoryContent) {
@@ -833,6 +839,7 @@ private fun HomeChatRow(
             },
             onLongClick = { menuOpen = true },
             emphasized = row.unread,
+            selected = row.room != null && row.room.id == (LocalOpenPage.current as? Route.Chat)?.roomId,
             verified = !row.isGroup && row.profile?.verified == true,
         )
         ApolloMenuPopup(

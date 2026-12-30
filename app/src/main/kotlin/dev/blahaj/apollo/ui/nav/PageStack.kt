@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -93,6 +94,39 @@ fun Modifier.zoomOrigin(key: String): Modifier {
     return onGloballyPositioned { origins.bounds[key] = it.boundsInRoot() }
 }
 
+private val IndexedValue<Route>.id: String get() = "$index:$value"
+
+/** The saved state of every open page. Shared by the stacks that draw them, so a page keeps its state when it moves from one to another. */
+@Stable
+internal class PageMemory(val holder: SaveableStateHolder) {
+    internal val seen = HashSet<String>()
+    internal val stacks = mutableListOf<PageStackState>()
+    internal var open: Set<String> = emptySet()
+
+    fun isInUse(id: String): Boolean = id in open || stacks.any { stack -> stack.pages.any { it.id == id } }
+
+    fun forgetClosed() {
+        val dropped = seen.filterNot(::isInUse)
+        dropped.forEach(holder::removeState)
+        seen.removeAll(dropped.toSet())
+    }
+}
+
+/** [stack] is everything that is open, also what isn't drawn right now. */
+@Composable
+internal fun rememberPageMemory(stack: List<IndexedValue<Route>>): PageMemory {
+    val holder = rememberSaveableStateHolder()
+    val memory = remember(holder) { PageMemory(holder) }
+    val open = stack.mapTo(HashSet()) { it.id }
+    memory.open = open
+    DisposableEffect(open) {
+        // Pages dropped from the middle of the stack never get drawn again, so their saved state goes here.
+        memory.forgetClosed()
+        onDispose { }
+    }
+    return memory
+}
+
 @Stable
 internal class Page(val id: String, val route: Route, shown: Float) {
     /** 0 = off screen, 1 = in place. */
@@ -117,15 +151,15 @@ internal class PageStackState {
 
     val top: Page? get() = pages.lastOrNull { !it.leaving }
 
-    fun sync(stack: List<Route>) {
-        val newIds = stack.mapIndexed { index, route -> "$index:$route" }
+    fun sync(stack: List<IndexedValue<Route>>) {
+        val newIds = stack.map { it.id }
         if (newIds == ids || stack.isEmpty()) return
         val grew = newIds.size >= ids.size
         ids = newIds
         val topId = newIds.last()
         val oldTop = top
         if (oldTop == null) {
-            pages.add(Page(topId, stack.last(), shown = 1f))
+            pages.add(Page(topId, stack.last().value, shown = 1f))
             return
         }
         if (oldTop.id == topId) return
@@ -136,28 +170,29 @@ internal class PageStackState {
                 existing.leaving = false
                 pages.add(existing)
             } else {
-                pages.add(Page(topId, stack.last(), shown = 0f))
+                pages.add(Page(topId, stack.last().value, shown = 0f))
             }
         } else {
             oldTop.leaving = true
             if (existing != null) {
                 existing.leaving = false
             } else {
-                pages.add(pages.indexOf(oldTop), Page(topId, stack.last(), shown = 1f))
+                pages.add(pages.indexOf(oldTop), Page(topId, stack.last().value, shown = 1f))
             }
             pages.removeAll { !it.leaving && it.id != topId }
         }
     }
 
     /** Puts the page a back gesture leads to under the current one. */
-    fun startGesture(stack: List<Route>): Page? {
+    fun startGesture(stack: List<IndexedValue<Route>>): Page? {
         gesture = true
         val top = top ?: return null
         if (stack.size < 2) return top
-        val underId = "${stack.size - 2}:${stack[stack.size - 2]}"
+        val below = stack[stack.size - 2]
+        val underId = below.id
         val under = pages.firstOrNull { it.id == underId }
         if (under == null) {
-            pages.add(pages.indexOf(top), Page(underId, stack[stack.size - 2], shown = 1f))
+            pages.add(pages.indexOf(top), Page(underId, below.value, shown = 1f))
         } else {
             under.leaving = false
         }
@@ -178,8 +213,6 @@ internal class PageStackState {
     fun gone(page: Page) {
         if (page.leaving) pages.remove(page)
     }
-
-    fun isInUse(id: String): Boolean = id in ids || pages.any { it.id == id }
 }
 
 private val BackEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
@@ -197,18 +230,24 @@ private const val BEHIND_SHIFT = 0.1f
  */
 @Composable
 internal fun PageStack(
-    stack: List<Route>,
+    stack: List<IndexedValue<Route>>,
     motionFor: (Route) -> PageMotion,
     zoomKey: (Route) -> String?,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    memory: PageMemory = rememberPageMemory(stack),
     content: @Composable (Route) -> Unit,
 ) {
     val state = remember { PageStackState() }
-    state.sync(stack.toList())
+    state.sync(stack)
+    DisposableEffect(memory, state) {
+        memory.stacks.add(state)
+        onDispose { memory.stacks.remove(state) }
+    }
     val scope = rememberCoroutineScope()
-    val holder = rememberSaveableStateHolder()
-    val origins = remember { ZoomOrigins() }
+    // A stack inside a page is part of that page: covered with it, and a place things grow out of.
+    val inUse = LocalPageOnTop.current
+    val origins = LocalZoomOrigins.current ?: remember { ZoomOrigins() }
     val reduced = reducedMotion()
     val currentOnBack by rememberUpdatedState(onBack)
     val moveSpec: FiniteAnimationSpec<Float> =
@@ -220,7 +259,7 @@ internal fun PageStack(
     }
 
     // Registered before the pages, so a page's own back handling (discard dialogs, sheets) goes first.
-    PredictiveBackHandler(enabled = stack.size > 1) { events ->
+    PredictiveBackHandler(enabled = stack.size > 1 && inUse) { events ->
         var page: Page? = null
         var startY = 0f
         try {
@@ -250,7 +289,6 @@ internal fun PageStack(
         }
     }
 
-    val seen = remember { HashSet<String>() }
     CompositionLocalProvider(LocalZoomOrigins provides origins) {
         Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
             val top = state.top
@@ -258,7 +296,7 @@ internal fun PageStack(
             pages.forEachIndexed { index, page ->
                 val above = pages.getOrNull(index + 1)
                 key(page.id) {
-                    seen.add(page.id)
+                    memory.seen.add(page.id)
                     val onTop = page === top
                     val keyboard = LocalSoftwareKeyboardController.current
                     LaunchedEffect(page, page.leaving, moveSpec) {
@@ -276,7 +314,7 @@ internal fun PageStack(
                     }
                     DisposableEffect(page) {
                         onDispose {
-                            if (!state.isInUse(page.id)) holder.removeState(page.id)
+                            if (!memory.isInUse(page.id)) memory.holder.removeState(page.id)
                         }
                     }
                     val motion = if (page.landing != null) PageMotion.Zoom else motionFor(page.route)
@@ -297,21 +335,14 @@ internal fun PageStack(
                                 }
                                 .then(if (onTop) Modifier else Modifier.untouchable()),
                         ) {
-                            CompositionLocalProvider(LocalPageOnTop provides onTop) {
-                                holder.SaveableStateProvider(page.id) { content(page.route) }
+                            CompositionLocalProvider(LocalPageOnTop provides (onTop && inUse)) {
+                                memory.holder.SaveableStateProvider(page.id) { content(page.route) }
                             }
                         }
                     }
                 }
             }
         }
-    }
-    DisposableEffect(stack.size) {
-        // Pages dropped from the middle of the stack never get drawn again, so their saved state goes here.
-        val dropped = seen.filterNot(state::isInUse)
-        dropped.forEach(holder::removeState)
-        seen.removeAll(dropped.toSet())
-        onDispose { }
     }
 }
 

@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import dev.blahaj.apollo.ui.nav.LocalBesideOthers
 import dev.blahaj.apollo.ui.theme.reducedMotion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -333,7 +334,7 @@ fun EventDetailContent(
                 listState.firstVisibleItemScrollOffset < heroHeightPx - statusBarPx
         }
     }
-    if (headerCoversStatusBar && LocalPageOnTop.current) SystemBarIcons(whiteStatus = true)
+    if (headerCoversStatusBar && !LocalBesideOthers.current && LocalPageOnTop.current) SystemBarIcons(whiteStatus = true)
 
     Box(modifier = Modifier.fillMaxSize().background(scheme.surface)) {
         val event = state.event

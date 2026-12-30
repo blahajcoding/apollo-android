@@ -36,6 +36,8 @@ import dev.blahaj.apollo.client.MAX_STORY_VIDEO_SECONDS
 import dev.blahaj.apollo.data.Photos
 import dev.blahaj.apollo.ui.chat.formatDuration
 import dev.blahaj.apollo.ui.nav.PageBackHandler
+import dev.blahaj.apollo.ui.nav.aboveFold
+import dev.blahaj.apollo.ui.nav.belowFold
 import dev.blahaj.apollo.ui.video.ClipPhase
 import dev.blahaj.apollo.ui.video.ClipRecorder
 import dev.blahaj.apollo.ui.video.ClipRecording
@@ -452,13 +454,12 @@ fun CameraContent(
         if (permission == CameraPermissionState.Granted) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .aboveFold()
                     .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
                         .aspectRatio(9f / 16f)
                         .clip(RoundedCornerShape(28.dp))
                         .background(Color.Black),
@@ -491,9 +492,12 @@ fun CameraContent(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .belowFold()
+                    .widthIn(max = 480.dp)
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(

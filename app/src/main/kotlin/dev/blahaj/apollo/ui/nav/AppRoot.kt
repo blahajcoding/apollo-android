@@ -25,13 +25,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +65,7 @@ import dev.blahaj.apollo.ui.chat.ChatScreen
 import dev.blahaj.apollo.ui.chat.EditGroupScreen
 import dev.blahaj.apollo.ui.chat.GroupDetailsScreen
 import dev.blahaj.apollo.ui.chat.JoinGroupSheet
+import dev.blahaj.apollo.ui.components.AppRail
 import dev.blahaj.apollo.ui.components.AppSnackbarHost
 import dev.blahaj.apollo.ui.components.AppToolbar
 import dev.blahaj.apollo.ui.components.CenterLoading
@@ -117,6 +121,7 @@ fun AppRoot(
     onGroupLinkConsumed: () -> Unit = {},
     openRoute: Route? = null,
     onRouteOpened: () -> Unit = {},
+    layout: AppLayout = rememberAppLayout(),
 ) {
     val settings by graph.settings.settings.collectAsState()
     val systemDark = isSystemInDarkTheme()
@@ -126,7 +131,7 @@ fun AppRoot(
         Appearance.Dark -> true
     }
     val accent = runCatching { ApolloAccent.valueOf(settings.accent) }.getOrDefault(ApolloAccent.Dynamic)
-    CompositionLocalProvider(LocalSettingsStore provides graph.settings) {
+    CompositionLocalProvider(LocalSettingsStore provides graph.settings, LocalAppLayout provides layout) {
         ApolloTheme(accent = accent, dark = dark) {
             val repo by graph.repo.collectAsState()
             val expired by graph.sessionExpired.collectAsState()
@@ -294,6 +299,24 @@ private fun SignedInNav(
         }
     }
 
+    // For the tabs when pages open next to them.
+    val besideTabs = remember(navigator) {
+        object : Navigator by navigator {
+            override fun go(route: Route) {
+                val now = backStack.map { it as Route }
+                val next = openBesideTabs(now, route)
+                if (next == now) return
+                val kept = now.zip(next).takeWhile { (a, b) -> a == b }.size
+                while (backStack.size > kept) backStack.removeAt(backStack.lastIndex)
+                backStack.addAll(next.drop(kept))
+            }
+        }
+    }
+    val layout = LocalAppLayout.current
+    val open = backStack.map { it as Route }.withIndex().toList()
+    val memory = rememberPageMemory(open)
+    val tabStates = rememberSaveableStateHolder()
+
     LaunchedEffect(profileLink) {
         val userId = profileLink ?: return@LaunchedEffect
         if (userId == me.id) navigator.selectTab(Tab.You) else navigator.go(Route.Profile(userId))
@@ -317,75 +340,121 @@ private fun SignedInNav(
     val chatsUnread = appState?.rooms?.count { it.unread || it.reminder != null } ?: 0
     val requests = appState?.incoming?.size ?: 0
 
+    val onTab: (Tab) -> Unit = { tab ->
+        if (tab == currentTab) {
+            when (tab) {
+                Tab.Chats -> scope.launch { homeListState.scrollToItem(0) }
+                Tab.Events -> scope.launch { eventsGridState.scrollToItem(0) }
+                Tab.Search -> scope.launch { searchListState.scrollToItem(0) }
+                Tab.You -> Unit
+            }
+        } else {
+            navigator.selectTab(tab)
+        }
+    }
+
     CompositionLocalProvider(
         LocalNavigator provides navigator,
         LocalSnackbar provides snackbar,
         LocalUnsupported provides unsupportedHandler,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Predictive back for tabs lives inside TabBackHost on Route.Main.
-            PageStack(
-                stack = backStack.map { it as Route },
-                motionFor = ::pageMotion,
-                zoomKey = { route -> (route as? Route.StoryViewer)?.let { "story-${it.authorId}" } },
-                onBack = navigator::back,
-            ) { route ->
-                when (route) {
-                    Route.Main -> {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            TabBackHost(
-                                history = tabHistoryState.value,
-                                enabled = LocalPageOnTop.current && backStack.size == 1,
-                                onPopTab = { tabHistoryState.value = popTabHistory(tabHistoryState.value) },
-                            ) { tab ->
-                                when (tab) {
-                                    Tab.Chats -> HomeScreen(homeListState)
-                                    Tab.Events -> EventsScreen(eventsGridState)
-                                    Tab.Search -> SearchScreen(searchListState)
-                                    Tab.You -> ProfileScreen(userId = me.id, isTab = true)
+            val stacks = paneStacks(open.map { it.value }, layout.twoPane)
+            // Starts over when the window gains or loses a pane. The old pages save what was typed as they go, so the new ones wait a frame
+            // for that.
+            var drawnFor by remember { mutableStateOf(layout.twoPane) }
+            SideEffect { drawnFor = layout.twoPane }
+            if (drawnFor == layout.twoPane) key(layout.twoPane) {
+                // Predictive back for tabs lives inside TabBackHost on Route.Main.
+                PageStack(
+                    stack = stacks.window,
+                    motionFor = ::pageMotion,
+                    zoomKey = { route -> (route as? Route.StoryViewer)?.let { "story-${it.authorId}" } },
+                    onBack = navigator::back,
+                    memory = memory,
+                ) { route ->
+                    if (route != Route.Main) {
+                        Page(route)
+                        return@PageStack
+                    }
+                    val split = layout.twoPane && (stacks.pane.isNotEmpty() || currentTab.alwaysSplit)
+                    TwoPane(
+                        split = split,
+                        hinge = layout.hinge,
+                        rail = {
+                            if (layout.rail) {
+                                AppRail(
+                                    selected = currentTab,
+                                    me = me,
+                                    chatsUnread = chatsUnread,
+                                    requests = requests,
+                                    onTab = onTab,
+                                    onCreate = { navigator.go(Route.Camera) },
+                                )
+                            }
+                        },
+                        list = {
+                            CompositionLocalProvider(
+                                LocalNavigator provides if (layout.twoPane) besideTabs else navigator,
+                                LocalOpenPage provides stacks.pane.firstOrNull()?.value,
+                                LocalBesideOthers provides (layout.rail || layout.twoPane),
+                            ) {
+                                TabBackHost(
+                                    history = tabHistoryState.value,
+                                    enabled = LocalPageOnTop.current && backStack.size == 1,
+                                    onPopTab = { tabHistoryState.value = popTabHistory(tabHistoryState.value) },
+                                    stateHolder = tabStates,
+                                ) { tab ->
+                                    SamePlace {
+                                        when (tab) {
+                                            Tab.Chats -> HomeScreen(homeListState)
+                                            // A grid, which has a use for all of the width.
+                                            Tab.Events -> EventsScreen(eventsGridState)
+                                            Tab.Search -> PageWidth { SearchScreen(searchListState) }
+                                            Tab.You -> BelowStatusBar { ProfileScreen(userId = me.id, isTab = true) }
+                                        }
+                                    }
                                 }
                             }
-                            AppToolbar(
-                                selected = currentTab,
-                                me = me,
-                                chatsUnread = chatsUnread,
-                                requests = requests,
-                                onTab = { tab ->
-                                    if (tab == currentTab) {
-                                        when (tab) {
-                                            Tab.Chats -> scope.launch { homeListState.scrollToItem(0) }
-                                            Tab.Events -> scope.launch { eventsGridState.scrollToItem(0) }
-                                            Tab.Search -> scope.launch { searchListState.scrollToItem(0) }
-                                            Tab.You -> Unit
-                                        }
+                            if (!layout.rail) {
+                                AppToolbar(
+                                    selected = currentTab,
+                                    me = me,
+                                    chatsUnread = chatsUnread,
+                                    requests = requests,
+                                    onTab = onTab,
+                                    onCreate = { navigator.go(Route.Camera) },
+                                    modifier = Modifier.align(Alignment.BottomCenter),
+                                )
+                            }
+                        },
+                        detail = {
+                            // The first page fades in over the one it replaces; those opened from it move like everywhere else.
+                            val first = stacks.pane.firstOrNull()?.value
+                            CompositionLocalProvider(LocalBesideOthers provides true) {
+                                PageStack(
+                                    stack = listOf(IndexedValue(-1, Route.Main)) + stacks.pane,
+                                    motionFor = { if (first == null || it == first) PageMotion.Zoom else pageMotion(it) },
+                                    zoomKey = { null },
+                                    onBack = navigator::back,
+                                    memory = memory,
+                                ) { page ->
+                                    if (page == Route.Main) {
+                                        NothingOpen(currentTab)
                                     } else {
-                                        navigator.selectTab(tab)
+                                        val back = when {
+                                            page != first -> PaneBack.Back
+                                            currentTab.alwaysSplit -> PaneBack.Hidden
+                                            else -> PaneBack.Close
+                                        }
+                                        CompositionLocalProvider(LocalPaneBack provides back) {
+                                            Page(page)
+                                        }
                                     }
-                                },
-                                onCreate = { navigator.go(Route.Camera) },
-                                modifier = Modifier.align(Alignment.BottomCenter),
-                            )
-                        }
-                    }
-                    is Route.Chat -> ChatScreen(route.roomId, route.seq)
-                    is Route.GroupDetails -> GroupDetailsScreen(route.roomId)
-                    is Route.EditGroup -> EditGroupScreen(route.roomId)
-                    Route.Notifications -> NotificationsScreen()
-                    is Route.EventDetail -> EventDetailScreen(route.eventId)
-                    is Route.Calendar -> CalendarScreen(route.epochDay)
-                    is Route.NewEvent -> NewEventScreen(route.epochDay, route.invitee)
-                    is Route.Profile -> ProfileScreen(userId = route.userId)
-                    Route.EditProfile -> EditProfileScreen()
-                    Route.FindFriends -> FindFriendsScreen()
-                    Route.Settings -> SettingsScreen()
-                    Route.Customize -> CustomizeScreen()
-                    Route.ProfilePrivacy -> ProfilePrivacyScreen()
-                    Route.About -> AboutScreen()
-                    is Route.StoryViewer -> StoryViewerScreen(route.authorId, route.storyId, route.source)
-                    Route.Camera -> CameraScreen()
-                    Route.TextStory -> TextStoryScreen()
-                    is Route.PhotoEditor -> PhotoEditorScreen(route.draftId)
-                    is Route.ChatVideo -> ChatVideoScreen(route.seq)
+                                }
+                            }
+                        },
+                    )
                 }
             }
             AppSnackbarHost(
@@ -393,7 +462,7 @@ private fun SignedInNav(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 96.dp),
+                    .padding(start = 16.dp, end = 16.dp, bottom = if (layout.rail) 24.dp else 96.dp),
             )
         }
         if (groupLink != null) key(groupLink) { JoinGroupSheet(groupLink, onDismiss = onGroupLinkConsumed) }
@@ -407,6 +476,50 @@ private fun SignedInNav(
                 onAlt = pending.onAlt,
             )
         }
+    }
+}
+
+/** Every page except the tabs, over them or next to them. */
+@Composable
+private fun Page(route: Route) = SamePlace {
+    PageWidth {
+        if (route is Route.Profile || route is Route.EventDetail) BelowStatusBar { PageContent(route) } else PageContent(route)
+    }
+}
+
+/**
+ * Saved state belongs to a place in the composition, and unfolding puts a page in another one. Movable content is a root of its own there,
+ * so what was typed is found again. It is never really moved: text fields crash when they are.
+ */
+@Composable
+private fun SamePlace(content: @Composable () -> Unit) {
+    val place = remember { movableContentOf { inner: @Composable () -> Unit -> inner() } }
+    place(content)
+}
+
+@Composable
+private fun PageContent(route: Route) {
+    when (route) {
+        Route.Main -> Unit
+        is Route.Chat -> ChatScreen(route.roomId, route.seq)
+        is Route.GroupDetails -> GroupDetailsScreen(route.roomId)
+        is Route.EditGroup -> EditGroupScreen(route.roomId)
+        Route.Notifications -> NotificationsScreen()
+        is Route.EventDetail -> EventDetailScreen(route.eventId)
+        is Route.Calendar -> CalendarScreen(route.epochDay)
+        is Route.NewEvent -> NewEventScreen(route.epochDay, route.invitee)
+        is Route.Profile -> ProfileScreen(userId = route.userId)
+        Route.EditProfile -> EditProfileScreen()
+        Route.FindFriends -> FindFriendsScreen()
+        Route.Settings -> SettingsScreen()
+        Route.Customize -> CustomizeScreen()
+        Route.ProfilePrivacy -> ProfilePrivacyScreen()
+        Route.About -> AboutScreen()
+        is Route.StoryViewer -> StoryViewerScreen(route.authorId, route.storyId, route.source)
+        Route.Camera -> CameraScreen()
+        Route.TextStory -> TextStoryScreen()
+        is Route.PhotoEditor -> PhotoEditorScreen(route.draftId)
+        is Route.ChatVideo -> ChatVideoScreen(route.seq)
     }
 }
 
