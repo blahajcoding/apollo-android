@@ -43,6 +43,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.content.FileProvider
 import coil3.compose.AsyncImage
 import dev.blahaj.apollo.R
@@ -55,7 +56,7 @@ import kotlinx.coroutines.withContext
 /**
  * Full-screen photo viewer modal. Shows the entire image at its true aspect ratio
  * ([ContentScale.Fit]), never cropped. When [viewOnce] is true, download and share
- * controls are hidden so view-once photos remain non-downloadable and non-shareable.
+ * controls are hidden and screenshots are blocked.
  */
 @Composable
 fun ChatPhotoViewerDialog(
@@ -71,6 +72,7 @@ fun ChatPhotoViewerDialog(
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
+            securePolicy = if (viewOnce) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
         ),
     ) {
         ChatPhotoViewerContent(

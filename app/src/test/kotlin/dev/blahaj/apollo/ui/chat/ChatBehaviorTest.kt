@@ -3,6 +3,7 @@ package dev.blahaj.apollo.ui.chat
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.hasContentDescription
@@ -289,6 +290,29 @@ class ChatBehaviorTest : ScreenshotTest() {
         compose.onNodeWithContentDescription("Close photo").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Opened").assertExists()
+    }
+
+    @Test
+    fun viewOncePhotoSurvivesTurningThePhoneAndBlocksScreenshots() {
+        val repo = SnapRepo(demoRepo())
+        val turns = mutableStateOf(0)
+        compose.setContent {
+            UiEnv(repo = repo) { key(turns.value) { ChatScreen("room-mina") } }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Tap to view once").performClick()
+        compose.waitForIdle()
+        // Once while it loads, once while it shows.
+        compose.runOnIdle { turns.value++ }
+        compose.waitForIdle()
+        repo.answer.complete(Unit)
+        val showsPhoto = { compose.onAllNodes(hasContentDescription("View-once photo")).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { showsPhoto() }
+        compose.runOnIdle { turns.value++ }
+        compose.waitUntil(5_000) { showsPhoto() }
+        assertEquals(1, repo.opens)
+        val flags = ShadowDialog.getLatestDialog().window!!.attributes.flags
+        assertTrue(flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
     }
 
     @Test

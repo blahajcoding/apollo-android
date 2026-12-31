@@ -149,6 +149,7 @@ import dev.blahaj.apollo.data.lastMessage
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import dev.blahaj.apollo.R
 import dev.blahaj.apollo.client.Message
@@ -291,12 +292,11 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     var replyToSeq by rememberSaveable(roomId) { mutableStateOf<Long?>(null) }
     var unsendConfirmSeq by remember { mutableStateOf<Long?>(null) }
     var viewingPhoto by remember(roomId) { mutableStateOf<Pair<Long?, ChatPhotoSource>?>(null) }
-    var viewingSnapBytes by remember(roomId) { mutableStateOf<ByteArray?>(null) }
+    // Also keyed by the session, so nothing carries over to another account.
+    val viewOnce = viewModel(key = "view-once-$roomId-${System.identityHashCode(repo)}") { ViewOncePhotos(repo) }
     var downloadingPhoto by remember(roomId) { mutableStateOf(false) }
-    val openedSnapSeqs = remember(roomId) { mutableStateListOf<Long>() }
     var showGifPicker by remember(roomId) { mutableStateOf(false) }
     var pickingReactionSeq by remember(roomId) { mutableStateOf<Long?>(null) }
-    var openingSnapSeq by remember(roomId) { mutableStateOf<Long?>(null) }
     var reportingSeq by remember(roomId) { mutableStateOf<Long?>(null) }
     var sendingReport by remember(roomId) { mutableStateOf(false) }
     val settingsStore = remember(context) { (context.applicationContext as? dev.blahaj.apollo.ApolloApp)?.graph?.settings }
@@ -770,21 +770,10 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     val openPhoto: (Long?, ChatPhotoSource) -> Unit = { photoSeq, source ->
         viewingPhoto = photoSeq to source
     }
-    val openSnap: (Long) -> Unit = { snapSeq ->
-        // The server gives the photo out once, so a second tap while it loads must not ask again.
-        if (openingSnapSeq == null) {
-            openingSnapSeq = snapSeq
-            scope.launch {
-                repo.openViewOncePhoto(snapSeq)
-                    .onSuccess { photo ->
-                        if (snapSeq !in openedSnapSeqs) openedSnapSeqs.add(snapSeq)
-                        viewingSnapBytes = photo.data
-                    }
-                    .onFailure { err ->
-                        snackbar.show(err.userMessage())
-                    }
-                openingSnapSeq = null
-            }
+    LaunchedEffect(viewOnce.problem) {
+        viewOnce.problem?.let {
+            snackbar.show(it)
+            viewOnce.problemShown()
         }
     }
 
@@ -796,9 +785,9 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         LocalVoicePlayback provides playback,
         LocalOpenVideo provides openVideo,
         LocalOpenPhoto provides openPhoto,
-        LocalOpenSnap provides openSnap,
-        LocalOpenedSnapSeqs provides openedSnapSeqs.toSet(),
-        LocalOpeningSnapSeq provides openingSnapSeq,
+        LocalOpenSnap provides viewOnce::open,
+        LocalOpenedSnapSeqs provides viewOnce.opened.toSet(),
+        LocalOpeningSnapSeq provides viewOnce.opening,
     ) {
         ChatContent(
             room = room,
@@ -982,12 +971,12 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         )
     }
 
-    val activeSnap = viewingSnapBytes
+    val activeSnap = viewOnce.photo
     if (activeSnap != null) {
         ChatPhotoViewerDialog(
             photoSource = ChatPhotoSource.Bytes(activeSnap),
             viewOnce = true,
-            onClose = { viewingSnapBytes = null },
+            onClose = viewOnce::close,
             onDownload = null,
             onShare = null,
         )
