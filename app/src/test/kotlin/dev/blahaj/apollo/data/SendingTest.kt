@@ -104,7 +104,8 @@ class SendingTest {
             Outgoing(text = "The caption", clientId = "c"),
         )
         val sending = launch(Dispatchers.Default) { first.sendInOrder("r1", items) }
-        until { files().count { it.endsWith(".json") } == 3 }
+        // Also wait for the video to leave, or it is counted with the second run.
+        until { files().count { it.endsWith(".json") } == 3 && server.records.any { it.path.endsWith("/video") } }
         scopes.first().cancel()
         hang.countDown()
         sending.join()
