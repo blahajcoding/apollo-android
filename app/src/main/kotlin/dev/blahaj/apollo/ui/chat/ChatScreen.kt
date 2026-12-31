@@ -219,6 +219,7 @@ private const val TYPING_IDLE_MS = 5_000L
 /** Plays the video of a message. */
 private val LocalOpenVideo = staticCompositionLocalOf<(Long) -> Unit> { {} }
 internal val LocalOpenPhoto = staticCompositionLocalOf<(Long?, ChatPhotoSource) -> Unit> { { _, _ -> } }
+internal val LocalOpeningSnapSeq = staticCompositionLocalOf<Long?> { null }
 internal val LocalOpenSnap = staticCompositionLocalOf<(Long) -> Unit> { {} }
 internal val LocalOpenedSnapSeqs = staticCompositionLocalOf<Set<Long>> { emptySet() }
 
@@ -294,6 +295,8 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     var downloadingPhoto by remember(roomId) { mutableStateOf(false) }
     val openedSnapSeqs = remember(roomId) { mutableStateListOf<Long>() }
     var showGifPicker by remember(roomId) { mutableStateOf(false) }
+    var pickingReactionSeq by remember(roomId) { mutableStateOf<Long?>(null) }
+    var openingSnapSeq by remember(roomId) { mutableStateOf<Long?>(null) }
     var reportingSeq by remember(roomId) { mutableStateOf<Long?>(null) }
     var sendingReport by remember(roomId) { mutableStateOf(false) }
     val receiptSentSeqs = remember(roomId) { mutableSetOf<Long>() }
@@ -774,15 +777,20 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         viewingPhoto = photoSeq to source
     }
     val openSnap: (Long) -> Unit = { snapSeq ->
-        scope.launch {
-            repo.openViewOncePhoto(snapSeq)
-                .onSuccess { photo ->
-                    if (snapSeq !in openedSnapSeqs) openedSnapSeqs.add(snapSeq)
-                    viewingSnapBytes = photo.data
-                }
-                .onFailure { err ->
-                    snackbar.show(err.userMessage())
-                }
+        // The server gives the photo out once, so a second tap while it loads must not ask again.
+        if (openingSnapSeq == null) {
+            openingSnapSeq = snapSeq
+            scope.launch {
+                repo.openViewOncePhoto(snapSeq)
+                    .onSuccess { photo ->
+                        if (snapSeq !in openedSnapSeqs) openedSnapSeqs.add(snapSeq)
+                        viewingSnapBytes = photo.data
+                    }
+                    .onFailure { err ->
+                        snackbar.show(err.userMessage())
+                    }
+                openingSnapSeq = null
+            }
         }
     }
 
@@ -796,6 +804,7 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         LocalOpenPhoto provides openPhoto,
         LocalOpenSnap provides openSnap,
         LocalOpenedSnapSeqs provides openedSnapSeqs.toSet(),
+        LocalOpeningSnapSeq provides openingSnapSeq,
     ) {
         ChatContent(
             room = room,
@@ -862,6 +871,10 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
             onLongPressMessage = { message -> selectedSeq = message.seq },
             onDismissSelection = { selectedSeq = null },
             onReact = { messageSeq, emoji -> react(messageSeq, emoji) },
+            onMoreReactions = { messageSeq ->
+                selectedSeq = null
+                pickingReactionSeq = messageSeq
+            },
             onReply = { message ->
                 replyToSeq = message.seq
                 selectedSeq = null
@@ -1007,6 +1020,16 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         )
     }
 
+    pickingReactionSeq?.let { messageSeq ->
+        EmojiPickerSheet(
+            onPick = { emoji ->
+                pickingReactionSeq = null
+                react(messageSeq, emoji)
+            },
+            onDismiss = { pickingReactionSeq = null },
+        )
+    }
+
     val reportSeq = reportingSeq
     if (reportSeq != null) {
         ReportSheet(
@@ -1094,6 +1117,7 @@ fun ChatContent(
     onLongPressMessage: (Message) -> Unit = {},
     onDismissSelection: () -> Unit = {},
     onReact: (Long, String) -> Unit = { _, _ -> },
+    onMoreReactions: (Long) -> Unit = {},
     onReply: (Message) -> Unit = {},
     onCopy: (Message) -> Unit = {},
     onUnsendRequest: (Message) -> Unit = {},
@@ -1269,6 +1293,7 @@ fun ChatContent(
                                         onQuoteClick = onQuoteClick,
                                         onReactionClick = { emoji -> onReact(message.seq, emoji) },
                                         onReact = { emoji -> onReact(message.seq, emoji) },
+                                        onMoreReactions = { onMoreReactions(message.seq) },
                                         onReply = { onReply(message) },
                                         onCopy = if (message.text.isNullOrBlank()) null else ({ onCopy(message) }),
                                         onUnsend = { onUnsendRequest(message) },
@@ -1741,6 +1766,7 @@ private data class BubbleSpec(
     val videoDuration: Double? = null,
     val snap: Boolean? = null,
     val expired: Boolean? = null,
+    val opened: Boolean = false,
     val blast: Boolean = false,
     val unsent: Boolean = false,
     val reply: MessageQuote? = null,
@@ -1766,6 +1792,7 @@ private fun bubbleSpecFor(message: Message, reactions: List<MessageReaction>, ph
     videoDuration = message.videoDuration,
     snap = message.snap,
     expired = message.expired,
+    opened = message.opened == true,
     blast = message.blast == true,
     unsent = message.unsent == true,
     reply = message.reply,
@@ -1820,6 +1847,7 @@ private fun ChatMessageRow(
     onQuoteClick: (Long) -> Unit,
     onReactionClick: (String) -> Unit,
     onReact: (String) -> Unit,
+    onMoreReactions: () -> Unit,
     onReply: () -> Unit,
     onCopy: (() -> Unit)?,
     onUnsend: () -> Unit,
@@ -1864,6 +1892,7 @@ private fun ChatMessageRow(
         onQuoteClick = onQuoteClick,
         onReactionClick = onReactionClick,
         onReact = onReact,
+        onMoreReactions = onMoreReactions,
         onReply = onReply,
         onCopy = onCopy,
         onUnsend = onUnsend,
@@ -1916,6 +1945,7 @@ private fun ChatPendingRow(
         onQuoteClick = {},
         onReactionClick = {},
         onReact = {},
+        onMoreReactions = {},
         onReply = {},
         onCopy = null,
         onUnsend = {},
@@ -1947,6 +1977,7 @@ private fun ChatBubbleLayout(
     onQuoteClick: (Long) -> Unit,
     onReactionClick: (String) -> Unit,
     onReact: (String) -> Unit,
+    onMoreReactions: () -> Unit,
     onReply: () -> Unit,
     onCopy: (() -> Unit)?,
     onUnsend: () -> Unit,
@@ -1988,7 +2019,7 @@ private fun ChatBubbleLayout(
                 horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
             ) {
                 if (selected) {
-                    ReactionPicker(onReact = onReact)
+                    ReactionPicker(onReact = onReact, onMore = onMoreReactions)
                     Spacer(Modifier.height(8.dp))
                 }
                 if (groupRoom && showSender) {
@@ -2228,11 +2259,13 @@ private fun BubbleContent(
         } else if (mediaKind == MediaKind.Photo && spec.snap == true) {
             val openedSeqs = LocalOpenedSnapSeqs.current
             val openSnapAction = LocalOpenSnap.current
-            val isOpened = spec.expired == true || (spec.photoSeq != null && spec.photoSeq in openedSeqs)
+            val isOpened = spec.opened || spec.expired == true || (spec.photoSeq != null && spec.photoSeq in openedSeqs)
             val canOpen = !mine && !isOpened && spec.photoSeq != null
             ViewOnceTile(
                 opened = isOpened,
                 mine = mine,
+                opening = spec.photoSeq != null && spec.photoSeq == LocalOpeningSnapSeq.current,
+                onLongPress = onLongPress,
                 onClick = if (canOpen) ({ openSnapAction(spec.photoSeq!!) }) else null,
             )
             if (!spec.text.isNullOrBlank()) Spacer(Modifier.height(6.dp))
@@ -2354,14 +2387,33 @@ private fun VideoTile(spec: BubbleSpec, onLongPress: (() -> Unit)?) {
 private fun ViewOnceTile(
     opened: Boolean,
     mine: Boolean,
+    opening: Boolean,
+    onLongPress: (() -> Unit)?,
     onClick: (() -> Unit)?,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(16.dp))
             .background(scheme.surfaceContainerHighest)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier.combinedClickable(
+                        role = Role.Button,
+                        onLongClickLabel = "Open message actions",
+                        onLongClick = onLongPress?.let {
+                            {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                it()
+                            }
+                        },
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2381,6 +2433,7 @@ private fun ViewOnceTile(
             Text(
                 text = when {
                     opened -> "Opened"
+                    opening -> "Opening…"
                     mine -> "Sent · View once"
                     else -> "Tap to view once"
                 },
@@ -2566,10 +2619,11 @@ private fun ReactionChip(
 }
 
 @Composable
-private fun ReactionPicker(onReact: (String) -> Unit) {
+private fun ReactionPicker(onReact: (String) -> Unit, onMore: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
+            .widthIn(max = 344.dp)
             .height(56.dp)
             .clip(CircleShape)
             .background(scheme.surfaceContainerHighest)
@@ -2578,8 +2632,10 @@ private fun ReactionPicker(onReact: (String) -> Unit) {
     ) {
         listOf("👍", "❤️", "😂", "😮", "😢", "🔥").forEach { emoji ->
             Box(
+                // Shares the width, so the last button isn't cut off on narrow phones.
                 modifier = Modifier
-                    .size(48.dp)
+                    .weight(1f)
+                    .height(48.dp)
                     .clip(CircleShape)
                     .clickable(role = Role.Button) { onReact(emoji) }
                     .semantics { contentDescription = "React with $emoji" },
@@ -2591,6 +2647,21 @@ private fun ReactionPicker(onReact: (String) -> Unit) {
                     modifier = Modifier.clearAndSetSemantics {},
                 )
             }
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onMore),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_add_reaction),
+                contentDescription = "More reactions",
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp),
+            )
         }
     }
 }

@@ -1,7 +1,11 @@
 package dev.blahaj.apollo.ui.chat
 
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
@@ -10,8 +14,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.core.view.children
+import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.blahaj.apollo.ScreenshotTest
 import dev.blahaj.apollo.client.AppState
+import dev.blahaj.apollo.client.MessagePhoto
 import dev.blahaj.apollo.client.MessageQuote
 import dev.blahaj.apollo.client.MessageReaction
 import dev.blahaj.apollo.client.RoomHistoryResponse
@@ -24,11 +31,14 @@ import dev.blahaj.apollo.ui.home.FIXED_NOW
 import dev.blahaj.apollo.ui.home.UiEnv
 import dev.blahaj.apollo.ui.home.demoRepo
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowDialog
 
 private class FailingSendRepo(
     private val delegate: DemoApolloRepository,
@@ -220,6 +230,98 @@ class ChatBehaviorTest : ScreenshotTest() {
             "after the request ends the server state (still 👍) must show, not the stale optimistic override",
             compose.onAllNodes(hasText("👍")).fetchSemanticsNodes().isNotEmpty(),
         )
+    }
+
+    @Test
+    fun anyEmojiCanBeAReaction() {
+        val repo = demoRepo()
+        compose.setContent {
+            UiEnv(repo = repo) { ChatScreen("room-mina") }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Not yet. Going on Saturday.", substring = true)
+            .performTouchInput { longClick() }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("More reactions").performClick()
+        // The picker reads its emoji in the background, then fills its list.
+        compose.waitUntil(20_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            emojiInPicker() != null
+        }
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.waitForIdle()
+        shadowOf(Looper.getMainLooper()).idle()
+        captureScreenRoboImage("../.crew/shots/chat_emoji_picker.png")
+        val emoji = emojiInPicker()!!
+        val label = emoji.contentDescription.toString()
+        assertTrue(label, listOf("👍", "❤️", "😂", "😮", "😢", "🔥").none { it in label })
+        compose.runOnIdle { emoji.performClick() }
+        compose.waitUntil(5_000) {
+            repo.state.value!!.rooms.first { it.id == "room-mina" }.messages.any { message ->
+                message.reactions.any { it.mine && it.emoji in label }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("React").assertDoesNotExist()
+    }
+
+    /** The first emoji of the open picker's grid. */
+    private fun emojiInPicker(): View? = ShadowDialog.getLatestDialog()?.window?.decorView
+        ?.findViewById<ViewGroup>(androidx.emoji2.emojipicker.R.id.emoji_picker_body)
+        ?.children?.firstOrNull { it.hasOnClickListeners() && !it.contentDescription.isNullOrEmpty() }
+
+    @Test
+    fun viewOncePhotoIsAskedForOnceAndThenShownAsOpened() {
+        val repo = SnapRepo(demoRepo())
+        compose.setContent {
+            UiEnv(repo = repo) { ChatScreen("room-mina") }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Tap to view once").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Opening…").performClick()
+        compose.waitForIdle()
+        assertEquals(1, repo.opens)
+        repo.answer.complete(Unit)
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasContentDescription("View-once photo")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription("Close photo").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Opened").assertExists()
+    }
+
+    @Test
+    fun viewOncePhotoOpenedEarlierCannotBeOpenedAgain() {
+        val repo = SnapRepo(demoRepo(), opened = true)
+        compose.setContent {
+            UiEnv(repo = repo) { ChatScreen("room-mina") }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Opened").performClick()
+        compose.waitForIdle()
+        assertEquals(0, repo.opens)
+    }
+}
+
+private class SnapRepo(private val delegate: DemoApolloRepository, opened: Boolean? = null) : ApolloRepository by delegate {
+    var opens = 0
+    val answer = CompletableDeferred<Unit>()
+    override val state: StateFlow<AppState?> = MutableStateFlow(
+        delegate.state.value!!.let { state ->
+            state.copy(rooms = state.rooms.map { room ->
+                if (room.id != "room-mina") return@map room
+                val last = room.messages.maxOf { it.seq }
+                val mina = room.messages.first { it.sender != delegate.me.value!!.id }
+                room.copy(messages = room.messages + mina.copy(seq = last + 1, text = null, reactions = emptyList(), snap = true, opened = opened))
+            })
+        },
+    )
+
+    override suspend fun openViewOncePhoto(seq: Long): Result<MessagePhoto> {
+        opens++
+        answer.await()
+        return delegate.openViewOncePhoto(seq)
     }
 }
 

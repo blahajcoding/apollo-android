@@ -15,6 +15,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -109,6 +111,25 @@ class LiveApolloRepositoryTest {
         assertEquals("three", messages[2].text)
         assertEquals("four", messages[3].text)
         assertEquals(1, server.count { it.path == "/rooms/room-1/history" })
+    }
+
+    @Test
+    fun openingAViewOncePhotoMarksItOpened() = runTest {
+        val server = FakeServer()
+        val snap = message(7, "").copy(text = null, snap = true)
+        val state = baseState.copy(rooms = baseState.rooms.map { it.copy(messages = listOf(snap)) })
+        val normal = stateHandler(server, state)
+        server.handler = { rec ->
+            if (rec.path == "/messages/7/open") {
+                server.ok(rec, "").newBuilder().body(byteArrayOf(1, 2).toResponseBody("image/jpeg".toMediaType())).build()
+            } else {
+                normal(rec)
+            }
+        }
+        val repo = LiveApolloRepository(testClient(server), backgroundScope, autoStart = false)
+        repo.refresh()
+        assertEquals(2, repo.openViewOncePhoto(7).getOrThrow().data.size)
+        assertEquals(true, repo.state.value!!.rooms.single().messages.single().opened)
     }
 
     @Test

@@ -948,7 +948,7 @@ class LiveApolloRepository(
         apiCall { client.getMessagePhoto(seq) }
 
     override suspend fun openViewOncePhoto(seq: Long): Result<MessagePhoto> =
-        apiCall { client.openViewOncePhoto(seq) }
+        apiCall { client.openViewOncePhoto(seq).also { updateMessage(seq) { it.copy(opened = true) } } }
 
     override suspend fun sendDeliveryReceipts(messageSeqs: List<Long>): Result<Unit> =
         apiCall { client.sendDeliveryReceipts(messageSeqs) }
