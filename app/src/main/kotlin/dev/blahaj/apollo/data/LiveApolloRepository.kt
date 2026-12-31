@@ -141,6 +141,9 @@ class LiveApolloRepository(
     private val pollMutex = Mutex()
     /** Client ids the server accepted, still waiting to be seen in a synced room. */
     private val delivered = ConcurrentHashMap.newKeySet<String>()
+    /** Messages the server already has my receipts for, so opening a chat again doesn't repeat them. */
+    private val deliveryReceipts = ConcurrentHashMap.newKeySet<Long>()
+    private val readReceipts = ConcurrentHashMap.newKeySet<Long>()
 
     // Everything this session starts lives here, so close() also stops sends and refreshes that are still running.
     private val job = SupervisorJob()
@@ -951,10 +954,16 @@ class LiveApolloRepository(
         apiCall { client.openViewOncePhoto(seq).also { updateMessage(seq) { it.copy(opened = true) } } }
 
     override suspend fun sendDeliveryReceipts(messageSeqs: List<Long>): Result<Unit> =
-        apiCall { client.sendDeliveryReceipts(messageSeqs) }
+        sendOnce(messageSeqs, deliveryReceipts) { client.sendDeliveryReceipts(it) }
 
     override suspend fun sendReadReceipts(roomId: String, messageSeqs: List<Long>): Result<Unit> =
-        apiCall { client.sendReadReceipts(roomId, messageSeqs) }
+        sendOnce(messageSeqs, readReceipts) { client.sendReadReceipts(roomId, it) }
+
+    private suspend fun sendOnce(seqs: List<Long>, sent: MutableSet<Long>, send: suspend (List<Long>) -> Unit): Result<Unit> {
+        val new = seqs.filterNot { it in sent }
+        if (new.isEmpty()) return Result.success(Unit)
+        return apiCall { send(new) }.onSuccess { sent.addAll(new) }
+    }
 
     override suspend fun removeFriend(userId: String): Result<Unit> =
         mutate { client.removeFriend(userId) }

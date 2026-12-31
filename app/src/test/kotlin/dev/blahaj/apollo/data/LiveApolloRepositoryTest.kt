@@ -133,6 +133,24 @@ class LiveApolloRepositoryTest {
     }
 
     @Test
+    fun aReceiptIsSentAgainOnlyIfItFailed() = runTest {
+        val server = FakeServer()
+        val repo = LiveApolloRepository(testClient(server), backgroundScope, autoStart = false)
+        server.handler = { rec -> server.ok(rec, "{}", code = 503) }
+        assertTrue(repo.sendReadReceipts("room-1", listOf(1, 2)).isFailure)
+        server.handler = { rec -> server.ok(rec, """{"ok":true}""") }
+        assertTrue(repo.sendReadReceipts("room-1", listOf(1, 2)).isSuccess)
+        assertTrue(repo.sendReadReceipts("room-1", listOf(1, 2)).isSuccess)
+        assertTrue(repo.sendReadReceipts("room-1", listOf(1, 2, 3)).isSuccess)
+        // Arriving and being read are told apart.
+        assertTrue(repo.sendDeliveryReceipts(listOf(1)).isSuccess)
+        assertEquals(
+            listOf("""{"messages":[1,2]}""", """{"messages":[1,2]}""", """{"messages":[3]}""", """{"messages":[1]}"""),
+            server.records.map { it.body },
+        )
+    }
+
+    @Test
     fun marksEveryNotificationPastAFailureAndSyncsOnce() = runTest {
         val server = FakeServer()
         server.handler = { rec ->

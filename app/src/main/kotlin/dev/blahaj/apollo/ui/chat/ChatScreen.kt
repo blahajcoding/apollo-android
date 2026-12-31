@@ -299,7 +299,6 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     var openingSnapSeq by remember(roomId) { mutableStateOf<Long?>(null) }
     var reportingSeq by remember(roomId) { mutableStateOf<Long?>(null) }
     var sendingReport by remember(roomId) { mutableStateOf(false) }
-    val receiptSentSeqs = remember(roomId) { mutableSetOf<Long>() }
     val settingsStore = remember(context) { (context.applicationContext as? dev.blahaj.apollo.ApolloApp)?.graph?.settings }
     val giphyApiKey by (settingsStore?.giphyApiKey?.collectAsStateWithLifecycle() ?: remember { mutableStateOf("") })
     var highlightSeq by remember { mutableStateOf<Long?>(null) }
@@ -765,12 +764,7 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
 
     LaunchedEffect(messages, state?.receiptRoutes, state?.chatActivity?.receipts, currentMe.id) {
         if (state?.receiptRoutes != true || state?.chatActivity?.receipts == false) return@LaunchedEffect
-        val incoming = messages.filter { it.sender != currentMe.id && it.seq > 0L && it.seq !in receiptSentSeqs }
-        if (incoming.isEmpty()) return@LaunchedEffect
-        val seqs = incoming.map { it.seq }
-        receiptSentSeqs.addAll(seqs)
-        repo.sendDeliveryReceipts(seqs)
-        repo.sendReadReceipts(roomId, seqs)
+        sendReceipts(repo, roomId, messages.filter { it.sender != currentMe.id && it.seq > 0L })
     }
 
     val openPhoto: (Long?, ChatPhotoSource) -> Unit = { photoSeq, source ->
