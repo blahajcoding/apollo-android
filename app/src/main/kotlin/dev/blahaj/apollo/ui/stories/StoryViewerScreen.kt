@@ -236,10 +236,13 @@ internal fun StoryViewerScreenInternal(
         } else if (story.image != null) {
             val model = repo.storyModel(story)
             poster = model
+            val current = media
+            // Coil reports a picture only once, so a photo that is already showing must stay ready.
+            val alreadyReady = current is StoryMediaUi.Photo && current.ready && current.model == model
             media = when (model) {
                 null -> StoryMediaUi.Error
                 is Bitmap -> StoryMediaUi.Photo(model, ready = true)
-                else -> StoryMediaUi.Photo(model, ready = false)
+                else -> StoryMediaUi.Photo(model, ready = alreadyReady)
             }
         } else {
             poster = null
