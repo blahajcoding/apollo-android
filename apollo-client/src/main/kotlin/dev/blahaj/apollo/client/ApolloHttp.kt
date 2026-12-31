@@ -188,7 +188,9 @@ internal class ApolloHttpTransport(
             builder.header(key, value)
         }
         val request = builder
-            .post(ByteArray(0).toRequestBody(null))
+            // Without a JSON body the server answers "Expected JSON."
+            .header("Content-Type", "application/json")
+            .post("{}".toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA_TYPE))
             .build()
         val raw = executeBytes(clientFor(path), request)
         if (raw.status < 200 || raw.status >= 300) {

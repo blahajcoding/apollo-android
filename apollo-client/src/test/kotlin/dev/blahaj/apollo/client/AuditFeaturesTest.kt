@@ -264,6 +264,8 @@ class AuditFeaturesTest {
         assertEquals("POST", rOpen.method)
         assertEquals("/messages/3325/open", rOpen.target)
         assertEquals("no-store", rOpen.headers["Cache-Control"])
+        assertEquals("application/json", rOpen.headers["Content-Type"])
+        assertEquals(0, rOpen.jsonObject().size)
 
         client.sendDeliveryReceipts(listOf(10L, 11L))
         val rDel = server.takeRequest()
