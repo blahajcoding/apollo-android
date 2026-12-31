@@ -182,13 +182,13 @@ internal class ApolloHttpTransport(
         val token = tokenProvider() ?: throw IOException(MISSING_TOKEN_MESSAGE)
         val builder = Request.Builder()
             .url(joinedUrl(path))
-            .header("Accept", "image/*, video/*, */*")
+            // Not image/*: the server then answers "Expected JSON.", even with the JSON body below.
+            .header("Accept", "application/json")
             .header("Authorization", "Bearer $token")
         for ((key, value) in headers) {
             builder.header(key, value)
         }
         val request = builder
-            // Without a JSON body the server answers "Expected JSON."
             .header("Content-Type", "application/json")
             .post("{}".toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA_TYPE))
             .build()

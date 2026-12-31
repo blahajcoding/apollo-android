@@ -1172,6 +1172,12 @@ class ApolloClient(
         return MessagePhoto(res.data, contentType)
     }
 
+    private fun photoInJson(data: ByteArray): ByteArray? = runCatching {
+        val fields = (parseElement(data.toString(Charsets.UTF_8)) as? JsonObject)?.values.orEmpty()
+        val longest = fields.filterIsInstance<JsonPrimitive>().filter { it.isString }.maxByOrNull { it.content.length }
+        longest?.let { Base64.getMimeDecoder().decode(it.content.substringAfter("base64,")) }
+    }.getOrNull()?.takeIf { it.size > 100 }
+
     /** POST /messages/{seq}/open — one-time download of a view-once photo with Cache-Control: no-store. */
     suspend fun openViewOncePhoto(seq: Long): MessagePhoto {
         if (seq <= 0L) throw IllegalArgumentException("messageSeq must be a positive integer.")
@@ -1179,6 +1185,10 @@ class ApolloClient(
         val res = transport.requestBinaryPost(path, headers = mapOf("Cache-Control" to "no-store"))
         if (res.data.isEmpty()) throw IllegalStateException("POST $path returned an empty image.")
         val contentType = res.contentType.substringBefore(';').trim().lowercase().ifEmpty { "image/jpeg" }
+        if (res.data[0] == '{'.code.toByte()) {
+            // Not known to happen, but the photo is given out once, so one that comes as base64 must not be lost.
+            photoInJson(res.data)?.let { return MessagePhoto(it, "image/jpeg") }
+        }
         if (!contentType.startsWith("image/") && contentType != "application/octet-stream") {
             throw IllegalStateException("POST $path did not return an image (content type: $contentType).")
         }

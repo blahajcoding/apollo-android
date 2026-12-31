@@ -231,6 +231,13 @@ class AuditFeaturesTest {
     }
 
     @Test
+    fun aViewOncePhotoInsideJsonIsNotLost() = runBlocking {
+        val wrapped = ByteArray(300) { it.toByte() }
+        server.enqueue(jsonResponse("""{"ok":true,"id":"m1","photo":"${java.util.Base64.getEncoder().encodeToString(wrapped)}"}"""))
+        assertArrayEquals(wrapped, client().openViewOncePhoto(3326L).data)
+    }
+
+    @Test
     fun chatPhotoDownloadViewOnceOpenAndReceipts() = runBlocking {
         val jpegBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
         server.enqueue(
@@ -265,6 +272,7 @@ class AuditFeaturesTest {
         assertEquals("POST", rOpen.method)
         assertEquals("/messages/3325/open", rOpen.target)
         assertEquals("no-store", rOpen.headers["Cache-Control"])
+        assertEquals("application/json", rOpen.headers["Accept"])
         assertEquals("application/json", rOpen.headers["Content-Type"])
         assertEquals(0, rOpen.jsonObject().size)
 
