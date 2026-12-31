@@ -299,7 +299,8 @@ class ApolloClient(
             put("clientID", clientId)
             put("autoRead", note == null)
             put("requestReceipts", true)
-            text?.let { put("text", it) }
+            // Required even when there are no words: without it Apollo answers "Check text.".
+            put("text", text.orEmpty())
             if (hasPhoto) put("photo", Base64.getEncoder().encodeToString(photoJpeg))
             if (hasSnap) put("snap", Base64.getEncoder().encodeToString(snapJpeg))
             gifId?.let { put("gifID", it) }

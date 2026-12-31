@@ -209,6 +209,7 @@ class AuditFeaturesTest {
         val snapBody = snapReq.jsonObject()
         assertEquals("CQgH", snapBody.stringField("snap"))
         assertNull(snapBody["photo"])
+        assertEquals("", snapBody.stringField("text"))
 
         // GIF + replyTo + mentions
         server.enqueue(jsonResponse("""{"seq":202}"""))
