@@ -2244,13 +2244,19 @@ private fun BubbleContent(
             val openedSeqs = LocalOpenedSnapSeqs.current
             val openSnapAction = LocalOpenSnap.current
             val isOpened = spec.opened || spec.expired == true || (spec.photoSeq != null && spec.photoSeq in openedSeqs)
-            val canOpen = !mine && !isOpened && spec.photoSeq != null
+            val snackbar = LocalSnackbar.current
+            val whyNot = when {
+                mine -> "Only the people you sent it to can open it."
+                spec.expired == true -> "This photo has expired."
+                isOpened -> "This photo was already opened."
+                else -> null
+            }
             ViewOnceTile(
                 opened = isOpened,
                 mine = mine,
                 opening = spec.photoSeq != null && spec.photoSeq == LocalOpeningSnapSeq.current,
                 onLongPress = onLongPress,
-                onClick = if (canOpen) ({ openSnapAction(spec.photoSeq!!) }) else null,
+                onClick = spec.photoSeq?.let { seq -> { if (whyNot != null) snackbar.show(whyNot) else openSnapAction(seq) } },
             )
             if (!spec.text.isNullOrBlank()) Spacer(Modifier.height(6.dp))
         } else if (mediaKind == MediaKind.Gif && spec.gifId != null) {
