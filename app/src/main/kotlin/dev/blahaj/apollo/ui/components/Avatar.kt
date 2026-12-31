@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -23,6 +24,7 @@ import java.text.BreakIterator
 import java.util.Locale
 import dev.blahaj.apollo.client.Room
 import dev.blahaj.apollo.client.UserProfile
+import dev.blahaj.apollo.data.groupSize
 import dev.blahaj.apollo.data.roomPeople
 import dev.blahaj.apollo.ui.LocalRepo
 import dev.blahaj.apollo.ui.theme.LocalExtendedColors
@@ -81,7 +83,7 @@ fun Avatar(
     }
 }
 
-/** A group's photo, or the faces of up to three people in it (you included, as on iPhone). */
+/** A group's photo, or the faces of people in it (you included, as on iPhone). */
 @Composable
 fun RoomAvatar(
     room: Room,
@@ -93,36 +95,70 @@ fun RoomAvatar(
 ) {
     val people = roomPeople(room, me?.id, friends)
     val faces = if (me != null && room.pastGroup != true) people.take(2) + me + people.drop(2) else people
-    GroupAvatar(faces, size, modifier, photo = if (showPhoto) LocalRepo.current.groupPhotoModel(room) else null)
+    GroupAvatar(
+        people = faces,
+        size = size,
+        modifier = modifier,
+        photo = if (showPhoto) LocalRepo.current.groupPhotoModel(room) else null,
+        total = maxOf(groupSize(room, me?.id), faces.size),
+    )
 }
 
+/** [total] is everyone in the group, also those whose profile isn't known. */
 @Composable
 fun GroupAvatar(
     people: List<UserProfile>,
     size: Dp,
     modifier: Modifier = Modifier,
     photo: Any? = null,
+    total: Int = people.size,
 ) {
+    Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
+        if (photo == null) {
+            GroupFaces(people, total, size)
+        } else {
+            // The faces only stand in for a photo that can't be loaded; behind one they would stick out.
+            FadingImage(
+                model = photo,
+                background = Color.Transparent,
+                modifier = Modifier.fillMaxSize(),
+                imageModifier = Modifier.clip(CircleShape),
+                fallback = { GroupFaces(people, total, size) },
+            )
+        }
+    }
+}
+
+/** Up to four faces; in a larger group the fourth place counts the others. */
+@Composable
+private fun GroupFaces(people: List<UserProfile>, total: Int, size: Dp) {
     val scheme = MaterialTheme.colorScheme
-    val faces = people.take(3)
-    Box(modifier = modifier.size(size)) {
-        when (faces.size) {
-            0 -> Box(
+    val faces = people.take(if (total > 4) 3 else 4)
+    val more = if (total > 4) total - faces.size else 0
+    val count = faces.size + if (more > 0) 1 else 0
+    Box(Modifier.size(size)) {
+        when {
+            faces.isEmpty() -> Box(
                 Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
                     .background(scheme.secondaryContainer),
             )
-            1 -> Avatar(faces[0].id, faces[0].name, size, revision = faces[0].revision)
+            count == 1 -> Avatar(faces[0].id, faces[0].name, size, revision = faces[0].revision)
             else -> {
-                val trio = faces.size == 3
-                val face = size * if (trio) 0.56f else 0.68f
-                val places = if (trio) {
-                    listOf(Alignment.TopCenter, Alignment.BottomStart, Alignment.BottomEnd)
-                } else {
-                    listOf(Alignment.TopStart, Alignment.BottomEnd)
+                val face = size * when (count) {
+                    2 -> 0.68f
+                    3 -> 0.56f
+                    else -> 0.52f
                 }
-                faces.forEachIndexed { index, person ->
+                val places = when (count) {
+                    2 -> listOf(Alignment.TopStart, Alignment.BottomEnd)
+                    3 -> listOf(Alignment.TopCenter, Alignment.BottomStart, Alignment.BottomEnd)
+                    else -> listOf(Alignment.TopStart, Alignment.TopEnd, Alignment.BottomStart, Alignment.BottomEnd)
+                }
+                // The gap around each face keeps overlapping ones apart.
+                val gap = if (count == 4) size * 0.04f else 4.dp
+                repeat(count) { index ->
                     Box(
                         modifier = Modifier
                             .align(places[index])
@@ -131,19 +167,37 @@ fun GroupAvatar(
                             .background(scheme.surface),
                         contentAlignment = Alignment.Center,
                     ) {
-                        // The gap around each face keeps overlapping ones apart.
-                        Avatar(person.id, person.name, face - if (index == 0) 0.dp else 4.dp, revision = person.revision)
+                        val inner = face - if (index == 0 && count < 4) 0.dp else gap
+                        val person = faces.getOrNull(index)
+                        if (person != null) {
+                            Avatar(person.id, person.name, inner, revision = person.revision)
+                        } else {
+                            MorePeople(more, inner)
+                        }
                     }
                 }
             }
         }
-        if (photo != null) {
-            FadingImage(
-                model = photo,
-                background = Color.Transparent,
-                modifier = Modifier.fillMaxSize().clip(CircleShape),
-            )
-        }
+    }
+}
+
+@Composable
+private fun MorePeople(count: Int, size: Dp) {
+    val scheme = MaterialTheme.colorScheme
+    val label = "+${count.coerceAtMost(99)}"
+    Box(
+        modifier = Modifier.size(size).clip(CircleShape).background(scheme.secondaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Sized by the circle, not by the font setting: it is part of a picture.
+        val font = with(LocalDensity.current) { (size * if (label.length > 2) 0.42f else 0.5f).toSp() }
+        Text(
+            text = label,
+            color = scheme.onSecondaryContainer,
+            style = MaterialTheme.typography.labelLargeEmphasized.copy(fontSize = font, lineHeight = font, letterSpacing = 0.sp),
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
