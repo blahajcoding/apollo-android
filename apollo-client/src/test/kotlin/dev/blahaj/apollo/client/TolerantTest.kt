@@ -44,6 +44,18 @@ class TolerantTest {
         assertTrue(log.toString(), log.none { "private" in it || "8c1f" in it })
     }
 
+    @Test
+    fun receiptsKeepWhatIsReadable() {
+        val messages = decode(
+            """{"rooms":[{"id":"r","messages":[
+              {"seq":1,"sender":"u","created":5,"receipts":{"a":1,"b":2,"c":{"odd":1}},"needsRead":true},
+              {"seq":2,"sender":"u","created":5,"receipts":null},
+              {"seq":3,"sender":"u","created":5,"receipts":[]}]}]}""",
+        ).rooms.single().messages
+        assertEquals(listOf(mapOf("a" to 1, "b" to 2), emptyMap(), emptyMap()), messages.map { it.receipts })
+        assertEquals(true, messages[0].needsRead)
+    }
+
     /** The shapes the live server sent on 2026-12-30, which differ from the SDK notes. */
     @Test
     fun liveShapes() {

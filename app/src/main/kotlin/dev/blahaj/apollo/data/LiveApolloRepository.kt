@@ -143,6 +143,7 @@ class LiveApolloRepository(
     private val delivered = ConcurrentHashMap.newKeySet<String>()
     /** Messages the server already has my receipts for, so opening a chat again doesn't repeat them. */
     private val deliveryReceipts = ConcurrentHashMap.newKeySet<Long>()
+    private val confirmingArrivals = Mutex()
     private val readReceipts = ConcurrentHashMap.newKeySet<Long>()
 
     // Everything this session starts lives here, so close() also stops sends and refreshes that are still running.
@@ -254,12 +255,31 @@ class LiveApolloRepository(
             val result = client.pollState(roomId = roomId, ignoreCachedEtag = false)
             if (result is PollStateResult.Updated) mergeState(result.state)
             _sync.value = SyncStatus.Idle
+            scope.launch { confirmArrivals() }
             true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             handleFailure(e)
             false
+        }
+    }
+
+    /** Runs after every sync, so one that failed is tried again with the next. */
+    private suspend fun confirmArrivals() {
+        val state = _state.value
+        if (!sendsReceipts(state) || !confirmingArrivals.tryLock()) return
+        try {
+            val me = _me.value?.id
+            val arrived = state?.rooms.orEmpty().flatMap { it.messages }
+                .filter { it.needsDelivery == true && it.sender != me && it.seq > 0 && it.seq !in deliveryReceipts }
+                .map { it.seq }
+                .distinct()
+            if (arrived.isEmpty()) return
+            val error = sendDeliveryReceipts(arrived).exceptionOrNull() ?: return
+            if (error.refused()) deliveryReceipts.addAll(arrived)
+        } finally {
+            confirmingArrivals.unlock()
         }
     }
 

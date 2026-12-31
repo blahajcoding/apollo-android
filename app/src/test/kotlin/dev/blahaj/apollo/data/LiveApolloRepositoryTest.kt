@@ -1,6 +1,7 @@
 package dev.blahaj.apollo.data
 
 import dev.blahaj.apollo.client.AppState
+import dev.blahaj.apollo.client.ChatActivity
 import dev.blahaj.apollo.client.ApolloTime
 import dev.blahaj.apollo.client.Message
 import dev.blahaj.apollo.client.PersonRef
@@ -130,6 +131,40 @@ class LiveApolloRepositoryTest {
         repo.refresh()
         assertEquals(2, repo.openViewOncePhoto(7).getOrThrow().data.size)
         assertEquals(true, repo.state.value!!.rooms.single().messages.single().opened)
+    }
+
+    @Test
+    fun newMessagesAreConfirmedAsArrivedWithTheSync() = runTest {
+        val server = FakeServer()
+        val messages = listOf(
+            message(1, "new").copy(needsDelivery = true),
+            message(2, "known"),
+            message(3, "mine").copy(sender = me.id, needsDelivery = true),
+        )
+        var state = baseState.copy(receiptRoutes = true, rooms = baseState.rooms.map { it.copy(messages = messages) })
+        var status = 503
+        server.handler = { rec ->
+            if (rec.path == "/chat/delivery") server.ok(rec, """{"ok":true}""", code = status) else stateHandler(server, state)(rec)
+        }
+        fun sent() = server.records.filter { it.path == "/chat/delivery" }.map { it.body }
+        val repo = LiveApolloRepository(testClient(server), backgroundScope, autoStart = false)
+
+        state = state.copy(chatActivity = ChatActivity(receipts = false))
+        repo.refresh()
+        pump()
+        assertEquals(emptyList<String>(), sent())
+
+        state = state.copy(chatActivity = ChatActivity(receipts = true))
+        repo.refresh()
+        awaitCondition { sent().size == 1 }
+        pump()
+        status = 200
+        repo.refresh()
+        awaitCondition { sent().size == 2 }
+        pump()
+        repo.refresh()
+        pump()
+        assertEquals(List(2) { """{"messages":[1]}""" }, sent())
     }
 
     @Test

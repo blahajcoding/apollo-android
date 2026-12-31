@@ -170,6 +170,7 @@ import dev.blahaj.apollo.data.PendingStatus
 import dev.blahaj.apollo.data.Photos
 import dev.blahaj.apollo.data.SyncStatus
 import dev.blahaj.apollo.data.roomTitle
+import dev.blahaj.apollo.data.sendsReceipts
 import dev.blahaj.apollo.data.userMessage
 import dev.blahaj.apollo.ui.LocalNavigator
 import dev.blahaj.apollo.ui.LocalRepo
@@ -762,10 +763,10 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     PageBackHandler(enabled = selectedSeq != null) { selectedSeq = null }
     PageBackHandler(enabled = voice.recording.phase != RecordingPhase.Idle) { voice.recording.cancel() }
 
-    LaunchedEffect(messages, state?.receiptRoutes, state?.chatActivity?.receipts, currentMe.id) {
-        if (state?.receiptRoutes != true || state?.chatActivity?.receipts == false) return@LaunchedEffect
-        sendReceipts(repo, roomId, messages.filter { it.sender != currentMe.id && it.seq > 0L })
+    val unread = remember(messages, currentMe.id) {
+        messages.filter { it.needsRead == true && it.sender != currentMe.id }.mapTo(HashSet()) { it.seq }
     }
+    ReadReceipts(repo, roomId, listState, unread, enabled = sendsReceipts(state))
 
     val openPhoto: (Long?, ChatPhotoSource) -> Unit = { photoSeq, source ->
         viewingPhoto = photoSeq to source
@@ -1221,7 +1222,7 @@ fun ChatContent(
                             key = { index, item ->
                                 when (item) {
                                     is ChatItem.Separator -> "sep-${item.day}-${item.time}-$index"
-                                    is ChatItem.MessageItem -> "m-${item.message.seq}"
+                                    is ChatItem.MessageItem -> messageKey(item.message.seq)
                                     is ChatItem.PendingItem -> "p-${item.pending.clientId}"
                                 }
                             },
@@ -1266,7 +1267,7 @@ fun ChatContent(
                                         selected = ui.selectedSeq == message.seq,
                                         dimmed = ui.selectedSeq != null && ui.selectedSeq != message.seq,
                                         isLastOverall = revIndex == 0,
-                                        status = if (item.mine && revIndex == 0) BubbleStatus.Sent else null,
+                                        status = if (item.mine && revIndex == 0) BubbleStatus.Sent(receiptLabel(message, me.id, isGroup)) else null,
                                         gapBefore = gapBefore,
                                         onLongPress = { onLongPressMessage(message) },
                                         onTap = {
@@ -1804,7 +1805,7 @@ private fun pendingBubbleSpecFor(pending: PendingMessage): BubbleSpec = BubbleSp
 
 private sealed interface BubbleStatus {
     data object Sending : BubbleStatus
-    data object Sent : BubbleStatus
+    data class Sent(val receipt: String) : BubbleStatus
     data class Failed(val message: String) : BubbleStatus
 }
 
@@ -2747,8 +2748,8 @@ private fun BubbleStatusRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
                 )
-                BubbleStatus.Sent -> Text(
-                    text = "Sent",
+                is BubbleStatus.Sent -> Text(
+                    text = status.receipt,
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
                 )

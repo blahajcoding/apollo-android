@@ -11,6 +11,7 @@ import kotlin.math.floor
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
@@ -379,6 +380,21 @@ object LenientMessages : KSerializer<List<Message>> by LenientListSerializer(Mes
 object LenientPersonRefs : KSerializer<List<PersonRef>> by LenientListSerializer(PersonRefSerializer)
 object LenientMentions : KSerializer<List<UserMention>> by LenientListSerializer(UserMention.serializer())
 object LenientReactions : KSerializer<List<MessageReaction>> by LenientListSerializer(MessageReaction.serializer())
+object ReceiptsSerializer : KSerializer<Map<String, Int>> {
+    private val entries = MapSerializer(String.serializer(), Int.serializer())
+    override val descriptor: SerialDescriptor = entries.descriptor
+
+    override fun serialize(encoder: Encoder, value: Map<String, Int>) = entries.serialize(encoder, value)
+
+    /** Leaves out what isn't a whole number instead of losing the others. */
+    override fun deserialize(decoder: Decoder): Map<String, Int> {
+        val receipts = (decoder as? JsonDecoder)?.decodeJsonElement() as? JsonObject ?: return emptyMap()
+        return buildMap {
+            for ((id, value) in receipts) (value as? JsonPrimitive)?.content?.toIntOrNull()?.let { put(id, it) }
+        }
+    }
+}
+
 object LenientViewers : KSerializer<List<StoryViewer>> by LenientListSerializer(StoryViewer.serializer())
 object LenientStrings : KSerializer<List<String>> by LenientListSerializer(String.serializer())
 object LenientInts : KSerializer<List<Int>> by LenientListSerializer(Int.serializer())
