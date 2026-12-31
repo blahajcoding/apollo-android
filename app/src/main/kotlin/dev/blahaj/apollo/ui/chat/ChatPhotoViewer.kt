@@ -15,12 +15,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +42,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -47,6 +52,8 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.content.FileProvider
 import coil3.compose.AsyncImage
 import dev.blahaj.apollo.R
+import dev.blahaj.apollo.ui.LocalSnackbar
+import dev.blahaj.apollo.ui.components.AppSnackbarHost
 import dev.blahaj.apollo.ui.components.CenterLoading
 import java.io.File
 import java.io.IOException
@@ -56,13 +63,13 @@ import kotlinx.coroutines.withContext
 /**
  * Full-screen photo viewer modal. Shows the entire image at its true aspect ratio
  * ([ContentScale.Fit]), never cropped. When [viewOnce] is true, download and share
- * controls are hidden and screenshots are blocked.
+ * controls are hidden and screenshots are blocked. [busy] says what is being done with the photo, while it takes.
  */
 @Composable
 fun ChatPhotoViewerDialog(
     photoSource: ChatPhotoSource,
     viewOnce: Boolean = false,
-    downloading: Boolean = false,
+    busy: String? = null,
     onClose: () -> Unit,
     onDownload: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
@@ -78,7 +85,7 @@ fun ChatPhotoViewerDialog(
         ChatPhotoViewerContent(
             photoSource = photoSource,
             viewOnce = viewOnce,
-            downloading = downloading,
+            busy = busy,
             onClose = onClose,
             onDownload = onDownload,
             onShare = onShare,
@@ -90,7 +97,7 @@ fun ChatPhotoViewerDialog(
 fun ChatPhotoViewerContent(
     photoSource: ChatPhotoSource,
     viewOnce: Boolean = false,
-    downloading: Boolean = false,
+    busy: String? = null,
     onClose: () -> Unit,
     onDownload: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
@@ -185,7 +192,7 @@ fun ChatPhotoViewerContent(
                         ViewerOverlayButton(
                             icon = R.drawable.ic_arrow_downward,
                             contentDescription = "Download photo",
-                            enabled = !downloading,
+                            enabled = busy == null,
                             onClick = onDownload,
                         )
                     }
@@ -196,12 +203,44 @@ fun ChatPhotoViewerContent(
                         ViewerOverlayButton(
                             icon = R.drawable.ic_share,
                             contentDescription = "Share photo",
-                            enabled = !downloading,
+                            enabled = busy == null,
                             onClick = onShare,
                         )
                     }
                 }
             }
+        }
+
+        // The dialog is a window of its own, over the one the app shows its messages in.
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(16.dp),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            LocalSnackbar.current.hostState?.let { AppSnackbarHost(it) }
+            if (busy != null) BusyToast(busy)
+        }
+    }
+}
+
+@Composable
+private fun BusyToast(text: String) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = CircleShape,
+        color = scheme.inverseSurface,
+        contentColor = scheme.inverseOnSurface,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(color = scheme.inversePrimary, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
+            Text(text, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

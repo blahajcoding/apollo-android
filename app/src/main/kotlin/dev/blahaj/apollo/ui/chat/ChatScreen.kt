@@ -295,9 +295,11 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     var viewingPhoto by remember(roomId) { mutableStateOf<Pair<Long?, ChatPhotoSource>?>(null) }
     // Also keyed by the session, so nothing carries over to another account.
     val viewOnce = viewModel(key = "view-once-$roomId-${System.identityHashCode(repo)}") { ViewOncePhotos(repo) }
-    var downloadingPhoto by remember(roomId) { mutableStateOf(false) }
+    /** What is being done with the open photo, while it takes. */
+    var photoTask by remember(roomId) { mutableStateOf<String?>(null) }
     var showGifPicker by remember(roomId) { mutableStateOf(false) }
     var pickingReactionSeq by remember(roomId) { mutableStateOf<Long?>(null) }
+    var receiptsSeq by rememberSaveable(roomId) { mutableStateOf<Long?>(null) }
     var reportingSeq by remember(roomId) { mutableStateOf<Long?>(null) }
     var sendingReport by remember(roomId) { mutableStateOf(false) }
     val settingsStore = remember(context) { (context.applicationContext as? dev.blahaj.apollo.ApolloApp)?.graph?.settings }
@@ -859,6 +861,7 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
                 selectedSeq = null
                 pickingReactionSeq = messageSeq
             },
+            onShowReceipts = { message -> receiptsSeq = message.seq },
             onReply = { message ->
                 replyToSeq = message.seq
                 selectedSeq = null
@@ -925,6 +928,10 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
             onDismiss = { askLeave = false },
         )
     }
+    val receiptsOf = receiptsSeq?.let { shown -> messages.firstOrNull { it.seq == shown } }
+    if (receiptsOf != null) {
+        ReceiptDetailsSheet(receiptsOf, room, currentMe, state?.friends.orEmpty(), onDismiss = { receiptsSeq = null })
+    }
     val activePhoto = viewingPhoto
     if (activePhoto != null) {
         val (photoSeq, photoSource) = activePhoto
@@ -938,34 +945,34 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         ChatPhotoViewerDialog(
             photoSource = photoSource,
             viewOnce = false,
-            downloading = downloadingPhoto,
+            busy = photoTask,
             onClose = { viewingPhoto = null },
             onDownload = {
-                downloadingPhoto = true
+                photoTask = "Saving photo…"
                 scope.launch {
                     val bytes = resolveBytes()
                     if (bytes == null) {
-                        downloadingPhoto = false
+                        photoTask = null
                         snackbar.show("Couldn't download photo.")
                     } else {
                         saveChatPhotoToGallery(context, bytes)
                             .onSuccess { snackbar.show("Saved to Pictures/Apollo") }
                             .onFailure { snackbar.show(it.userMessage()) }
-                        downloadingPhoto = false
+                        photoTask = null
                     }
                 }
             },
             onShare = {
-                downloadingPhoto = true
+                photoTask = "Getting the photo ready…"
                 scope.launch {
                     val bytes = resolveBytes()
                     if (bytes == null) {
-                        downloadingPhoto = false
+                        photoTask = null
                         snackbar.show("Couldn't share photo.")
                     } else {
                         shareChatPhoto(context, bytes, photoSeq)
                             .onFailure { snackbar.show(it.userMessage()) }
-                        downloadingPhoto = false
+                        photoTask = null
                     }
                 }
             },
@@ -1102,6 +1109,7 @@ fun ChatContent(
     onDismissSelection: () -> Unit = {},
     onReact: (Long, String) -> Unit = { _, _ -> },
     onMoreReactions: (Long) -> Unit = {},
+    onShowReceipts: (Message) -> Unit = {},
     onReply: (Message) -> Unit = {},
     onCopy: (Message) -> Unit = {},
     onUnsendRequest: (Message) -> Unit = {},
@@ -1267,11 +1275,25 @@ fun ChatContent(
                                         selected = ui.selectedSeq == message.seq,
                                         dimmed = ui.selectedSeq != null && ui.selectedSeq != message.seq,
                                         isLastOverall = revIndex == 0,
-                                        status = if (item.mine && revIndex == 0) BubbleStatus.Sent(receiptLabel(message, me.id, isGroup)) else null,
+                                        status = if (item.mine && revIndex == 0) {
+                                            val receipts = receiptSummary(message, room.members.map { it.id }, me.id)
+                                            BubbleStatus.Sent(
+                                                label = receipts.label(isGroup),
+                                                readers = if (isGroup) receipts.read.mapNotNull { resolveProfile(it, me, friends, room) } else emptyList(),
+                                                readBy = if (isGroup) receipts.read.size else 0,
+                                                onShowDetails = if (isGroup) ({ onShowReceipts(message) }) else null,
+                                            )
+                                        } else {
+                                            null
+                                        },
                                         gapBefore = gapBefore,
                                         onLongPress = { onLongPressMessage(message) },
                                         onTap = {
-                                            if (ui.selectedSeq != null) onDismissSelection() else if (card != null) onOpenCard(message)
+                                            when {
+                                                ui.selectedSeq != null -> onDismissSelection()
+                                                card != null -> onOpenCard(message)
+                                                item.mine && isGroup -> onShowReceipts(message)
+                                            }
                                         },
                                         onAnswerInvitation = { show -> onAnswerInvitation(message, show) },
                                         onQuoteClick = onQuoteClick,
@@ -1805,7 +1827,8 @@ private fun pendingBubbleSpecFor(pending: PendingMessage): BubbleSpec = BubbleSp
 
 private sealed interface BubbleStatus {
     data object Sending : BubbleStatus
-    data class Sent(val receipt: String) : BubbleStatus
+    /** [readers] are those of the [readBy] people in a group whose profile is known. */
+    data class Sent(val label: String, val readers: List<UserProfile>, val readBy: Int, val onShowDetails: (() -> Unit)?) : BubbleStatus
     data class Failed(val message: String) : BubbleStatus
 }
 
@@ -2040,6 +2063,7 @@ private fun ChatBubbleLayout(
                                 enabled = onLongPress != null,
                                 onClickLabel = when {
                                     spec.card != null && !spec.card.card.isGone -> "Open story"
+                                    mine && groupRoom && !selected && onLongPress != null -> "See who read it"
                                     onLongPress != null -> "Message actions"
                                     else -> null
                                 },
@@ -2754,11 +2778,23 @@ private fun BubbleStatusRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
                 )
-                is BubbleStatus.Sent -> Text(
-                    text = status.receipt,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = scheme.onSurfaceVariant,
-                )
+                is BubbleStatus.Sent -> Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .then(
+                            status.onShowDetails?.let { Modifier.clickable(onClickLabel = "See who read it", role = Role.Button, onClick = it) } ?: Modifier,
+                        )
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (status.readers.isNotEmpty()) ReaderFaces(status.readers, status.readBy)
+                    Text(
+                        text = status.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
                 is BubbleStatus.Failed -> {
                     Icon(
                         painter = painterResource(R.drawable.ic_error),

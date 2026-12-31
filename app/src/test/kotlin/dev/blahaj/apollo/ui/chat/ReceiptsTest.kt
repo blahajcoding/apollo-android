@@ -3,15 +3,23 @@ package dev.blahaj.apollo.ui.chat
 import android.os.Looper
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import com.github.takahirom.roborazzi.captureRoboImage
 import dev.blahaj.apollo.ScreenshotTest
 import dev.blahaj.apollo.client.ApolloApiException
 import dev.blahaj.apollo.client.ApolloTime
 import dev.blahaj.apollo.client.AppState
 import dev.blahaj.apollo.client.ChatActivity
 import dev.blahaj.apollo.client.Message
+import dev.blahaj.apollo.client.PersonRef
+import dev.blahaj.apollo.client.Room
 import dev.blahaj.apollo.data.ApolloRepository
 import dev.blahaj.apollo.data.DemoApolloRepository
+import dev.blahaj.apollo.ui.home.FIXED_NOW
+import dev.blahaj.apollo.ui.home.SheetShotFrame
 import dev.blahaj.apollo.ui.home.UiEnv
 import dev.blahaj.apollo.ui.home.demoRepo
 import dev.blahaj.apollo.ui.nav.LocalPageOnTop
@@ -54,15 +62,69 @@ class ReceiptsTest : ScreenshotTest() {
 
     private fun mine(vararg receipts: Pair<String, Int>) = Message(seq = 1, sender = "me", created = ApolloTime(1), receipts = mapOf(*receipts))
 
+    private fun label(group: Boolean, members: List<String>, vararg receipts: Pair<String, Int>) =
+        receiptSummary(mine(*receipts), members, "me").label(group)
+
     @Test
-    fun labelsFollowTheFurthestStep() {
-        assertEquals("Sent", receiptLabel(mine(), "me", group = false))
-        assertEquals("Sent", receiptLabel(mine("a" to 0), "me", group = false))
-        assertEquals("Delivered", receiptLabel(mine("a" to 1), "me", group = false))
-        assertEquals("Read", receiptLabel(mine("a" to 2), "me", group = false))
-        assertEquals("Sent", receiptLabel(mine("ME" to 2), "me", group = false))
-        assertEquals("Delivered to 2", receiptLabel(mine("a" to 1, "b" to 1, "c" to 0), "me", group = true))
-        assertEquals("Read by 1", receiptLabel(mine("a" to 1, "b" to 2), "me", group = true))
+    fun aDirectChatFollowsTheFurthestStep() {
+        val a = listOf("a")
+        assertEquals("Sent", label(false, a))
+        assertEquals("Sent", label(false, a, "a" to 0))
+        assertEquals("Delivered", label(false, a, "A" to 1))
+        assertEquals("Read", label(false, a, "a" to 2))
+        assertEquals("Sent", label(false, a, "ME" to 2))
+    }
+
+    @Test
+    fun aGroupIsComparedWithItsMembers() {
+        val people = listOf("me", "a", "b", "c", "d")
+        assertEquals("Sent", label(true, people, "a" to 1, "b" to 1, "c" to 1))
+        assertEquals("Delivered", label(true, people, "a" to 1, "b" to 1, "c" to 1, "d" to 1))
+        assertEquals("Read by 2 of 4", label(true, people, "a" to 2, "b" to 2, "c" to 1))
+        assertEquals("Read by 1 of 4", label(true, people, "a" to 2, "left the group" to 2))
+        assertEquals("Read by everyone", label(true, people, "a" to 2, "b" to 2, "c" to 2, "d" to 2))
+        assertEquals("Sent", label(true, listOf("me")))
+    }
+
+    private fun group(): Pair<DemoApolloRepository, Room> {
+        val repo = demoRepo()
+        val room = repo.state.value!!.rooms.first { it.id == "room-group-weekend" }
+        val steps = room.members.map { it.id }.zip(listOf(2, 2, 1)).toMap()
+        val sent = Message(seq = 900, sender = repo.me.value!!.id, text = "Seven at the station?", created = ApolloTime(FIXED_NOW), receipts = steps)
+        return repo to room.copy(messages = listOf(sent))
+    }
+
+    @Test
+    fun tappingAGroupMessageOrItsReadersAsksWhoReadIt() {
+        val (repo, room) = group()
+        val asked = mutableListOf<Long>()
+        compose.setContent {
+            UiEnv(repo = repo) {
+                ChatContent(room, repo.me.value!!, repo.state.value!!.friends, room.messages, emptyList(), now = FIXED_NOW, onShowReceipts = { asked += it.seq })
+            }
+        }
+        compose.onNodeWithText("Read by 2 of 4").performClick()
+        compose.onNodeWithContentDescription("Seven at the station?", substring = true).performClick()
+        assertEquals(listOf(900L, 900L), asked)
+    }
+
+    @Test
+    fun detailsPutEveryoneUnderTheirStep() {
+        val (repo, room) = group()
+        compose.setContent {
+            UiEnv(repo = repo) { SheetShotFrame("Message info") { ReceiptDetails(room.messages.single(), room, repo.me.value!!, repo.state.value!!.friends) } }
+        }
+        for (title in listOf("Read · 2", "Delivered · 1", "Sent · 1")) compose.onNodeWithText(title).assertExists()
+        compose.onRoot().captureRoboImage("../.crew/shots/receipt_details.png")
+    }
+
+    @Test
+    fun groupReaders() = shot("chat_group_readers") {
+        val (repo, room) = group()
+        val friends = repo.state.value!!.friends
+        val many = room.copy(members = friends.map { PersonRef(it.id, it) } + PersonRef("unknown"))
+        val sent = many.messages.single().copy(receipts = many.members.associate { it.id to 2 })
+        UiEnv(repo = repo) { ChatContent(many, repo.me.value!!, friends, listOf(sent), emptyList(), now = FIXED_NOW) }
     }
 
     @Test
