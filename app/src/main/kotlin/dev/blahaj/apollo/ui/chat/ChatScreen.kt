@@ -2002,7 +2002,7 @@ private fun ChatBubbleLayout(
         label = "bubbleScale",
     )
     // A message being sent has no number to answer yet.
-    SwipeToReply(onReply = onReply.takeIf { onLongPress != null && !selected && !dimmed }) {
+    SwipeToReply(mine = mine, onReply = onReply.takeIf { onLongPress != null && !selected && !dimmed }) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()

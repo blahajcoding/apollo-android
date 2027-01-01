@@ -357,6 +357,7 @@ object StorySerializer : JsonTransformingSerializer<Story>(Story.serializer()) {
         (element["embed"] as? JsonObject)?.let { original ->
             fields.remove("embed")
             (original["author"] as? JsonObject)?.let { fields["resharedFrom"] = it }
+            originalStory(original)?.let { fields["original"] = it }
             if (!isSet(element["image"]) && !isSet(element["video"]) && (isSet(original["image"]) || isSet(original["video"]))) {
                 original["id"]?.let { fields["mediaId"] = it }
                 original["image"]?.let { fields["image"] = it }
@@ -366,6 +367,24 @@ object StorySerializer : JsonTransformingSerializer<Story>(Story.serializer()) {
         }
         return JsonObject(fields)
     }
+
+    /** Null without an id and an author, which would make the reshare itself unreadable. */
+    private fun originalStory(embed: JsonObject): JsonObject? {
+        val author = embed["author"]
+        val person = author as? JsonObject
+        val id = embed["id"]?.takeIf(::isId) ?: return null
+        val authorId = (if (person != null) person["id"] else author)?.takeIf(::isId) ?: return null
+        return JsonObject(
+            buildMap {
+                put("id", id)
+                put("author", authorId)
+                person?.let { put("authorProfile", it) }
+                for (key in listOf("text", "image", "video")) embed[key]?.let { put(key, it) }
+            },
+        )
+    }
+
+    private fun isId(value: JsonElement): Boolean = value is JsonPrimitive && value.isString && value.content.isNotBlank()
 
     private fun isSet(value: JsonElement?): Boolean =
         value is JsonPrimitive && value !is JsonNull && value.content.isNotBlank() && (value.isString || value.content !in setOf("0", "false"))

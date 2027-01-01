@@ -32,21 +32,22 @@ import kotlinx.coroutines.launch
 private val REPLY_AT = 56.dp
 private val FURTHEST = 80.dp
 
-/** Lets a message be pulled to the right to answer it. [onReply] is null for one that can't be answered. */
+/** Lets a message be pulled towards the middle to answer it: to the left when it is [mine], else to the right. [onReply] is null for one that can't be answered. */
 @Composable
-internal fun SwipeToReply(onReply: (() -> Unit)?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun SwipeToReply(mine: Boolean, onReply: (() -> Unit)?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val replyAt = with(LocalDensity.current) { REPLY_AT.toPx() }
     val furthest = with(LocalDensity.current) { FURTHEST.toPx() }
     val reply by rememberUpdatedState(onReply)
+    val way by rememberUpdatedState(if (mine) -1f else 1f)
     val back = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
     val shift = remember { Animatable(0f) }
     var pulled by remember { mutableFloatStateOf(0f) }
     val drag = rememberDraggableState { delta ->
         val before = pulled
-        pulled = (pulled + delta).coerceAtLeast(0f)
+        pulled = (pulled + delta * way).coerceAtLeast(0f)
         if (before < replyAt && pulled >= replyAt) haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
         scope.launch { shift.snapTo(pulled.coerceAtMost(furthest)) }
     }
@@ -66,7 +67,7 @@ internal fun SwipeToReply(onReply: (() -> Unit)?, modifier: Modifier = Modifier,
         if (onReply != null) {
             Box(
                 modifier = Modifier
-                    .align(AbsoluteAlignment.CenterLeft)
+                    .align(if (mine) AbsoluteAlignment.CenterRight else AbsoluteAlignment.CenterLeft)
                     .graphicsLayer {
                         val near = (shift.value / replyAt).coerceIn(0f, 1f)
                         alpha = near
@@ -80,6 +81,6 @@ internal fun SwipeToReply(onReply: (() -> Unit)?, modifier: Modifier = Modifier,
                 Icon(painterResource(R.drawable.ic_reply), contentDescription = null, tint = scheme.onSecondaryContainer, modifier = Modifier.size(20.dp))
             }
         }
-        Box(Modifier.graphicsLayer { translationX = shift.value }) { content() }
+        Box(Modifier.graphicsLayer { translationX = shift.value * way }) { content() }
     }
 }

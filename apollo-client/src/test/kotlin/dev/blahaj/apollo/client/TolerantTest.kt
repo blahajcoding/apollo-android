@@ -98,6 +98,17 @@ class TolerantTest {
         assertTrue(shared.video)
         assertEquals("theirs", shared.text)
         assertEquals("ann", shared.resharedFrom?.username)
+        val original = shared.original!!
+        assertEquals(listOf("orig", "u1", "ann", "theirs"), listOf(original.id, original.author, original.authorProfile?.username, original.text))
+        assertTrue(original.video)
+        assertNull(stories.getValue("photo").original)
+    }
+
+    @Test
+    fun aReshareSurvivesAnOriginalWithoutAnAuthor() {
+        val story = decode("""{"stories":[{"id":"shared","author":"a","embed":{"id":"orig","text":"theirs"}}]}""").stories.single()
+        assertEquals("theirs", story.text)
+        assertNull(story.original)
     }
 
     @Test

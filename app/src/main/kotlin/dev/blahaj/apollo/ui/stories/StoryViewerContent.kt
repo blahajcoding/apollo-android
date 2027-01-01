@@ -195,6 +195,7 @@ class StoryViewerCallbacks(
     val onOpenSong: (String) -> Unit = {},
     val onReply: () -> Unit = {},
     val onOpenAuthor: () -> Unit = {},
+    val onOpenOriginal: () -> Unit = {},
     val onUpvote: () -> Unit = {},
     val onDownvote: () -> Unit = {},
     val onToggleMute: () -> Unit = {},
@@ -504,106 +505,142 @@ fun StoryViewerContent(
         val authorName = state.author?.name ?: "Someone"
         val authorHandle = state.author?.username ?: "unknown"
         val visibilityIcon = if (effectivePublic) R.drawable.ic_public else R.drawable.ic_group
-        Row(
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .graphicsLayer { alpha = chromeAlpha }
                 .padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            story.original?.let { OriginalStoryButton(it, callbacks.onOpenOriginal) }
             Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(24.dp))
-                    .clickable(onClickLabel = "View profile", role = Role.Button, onClick = callbacks.onOpenAuthor),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Avatar(
-                    userId = state.author?.id ?: group.authorId,
-                    name = authorName,
-                    size = 48.dp,
-                    revision = state.author?.revision,
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    NameWithBadge(
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(24.dp))
+                        .clickable(onClickLabel = "View profile", role = Role.Button, onClick = callbacks.onOpenAuthor),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Avatar(
+                        userId = state.author?.id ?: group.authorId,
                         name = authorName,
-                        style = MaterialTheme.typography.titleMediumEmphasized.copy(color = Color.White),
-                        modifier = Modifier.semantics(mergeDescendants = true) {},
-                        verified = state.author?.verified == true,
+                        size = 48.dp,
+                        revision = state.author?.revision,
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = "@$authorHandle · ${relativeTime(story.created.epochSeconds, state.nowSeconds)}" +
-                                story.resharedFrom?.let { " · from @${it.username}" }.orEmpty(),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.86f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
+                    Column(modifier = Modifier.weight(1f)) {
+                        NameWithBadge(
+                            name = authorName,
+                            style = MaterialTheme.typography.titleMediumEmphasized.copy(color = Color.White),
+                            modifier = Modifier.semantics(mergeDescendants = true) {},
+                            verified = state.author?.verified == true,
                         )
-                        Icon(
-                            painter = painterResource(visibilityIcon),
-                            contentDescription = if (effectivePublic) "Public story" else "Friends story",
-                            tint = Color.White.copy(alpha = 0.86f),
-                            modifier = Modifier.size(16.dp),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "@$authorHandle" +
+                                    // Not known for an original that is only reached through its reshare.
+                                    (if (story.created.epochSeconds > 0) " · ${relativeTime(story.created.epochSeconds, state.nowSeconds)}" else "") +
+                                    // The button above says so already.
+                                    story.resharedFrom?.takeIf { story.original == null }?.let { " · from @${it.username}" }.orEmpty(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.86f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Icon(
+                                painter = painterResource(visibilityIcon),
+                                contentDescription = if (effectivePublic) "Public story" else "Friends story",
+                                tint = Color.White.copy(alpha = 0.86f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        val statParts = listOfNotNull(
+                            story.score?.let { "$it score" },
+                            story.viewCount?.let { "$it views" },
                         )
-                    }
-                    val statParts = listOfNotNull(
-                        story.score?.let { "$it score" },
-                        story.viewCount?.let { "$it views" },
-                    )
-                    if (statParts.isNotEmpty()) {
-                        Text(
-                            text = statParts.joinToString(" · "),
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            color = Color.White.copy(alpha = 0.86f),
-                        )
+                        if (statParts.isNotEmpty()) {
+                            Text(
+                                text = statParts.joinToString(" · "),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = Color.White.copy(alpha = 0.86f),
+                            )
+                        }
                     }
                 }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (!state.isOwn && state.canMessage) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (!state.isOwn && state.canMessage) {
+                        MediaCircleButton(
+                            icon = R.drawable.ic_reply,
+                            label = "Reply to $authorName",
+                            onClick = callbacks.onReply,
+                        )
+                    }
+                    val vote = story.vote ?: 0
+                    val upvoteTint by animateColorAsState(
+                        targetValue = if (vote > 0) MediaColors.upvote else Color.White,
+                        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                        label = "storyUpvoteTint",
+                    )
+                    val downvoteTint by animateColorAsState(
+                        targetValue = if (vote < 0) MediaColors.downvote else Color.White,
+                        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                        label = "storyDownvoteTint",
+                    )
                     MediaCircleButton(
-                        icon = R.drawable.ic_reply,
-                        label = "Reply to $authorName",
-                        onClick = callbacks.onReply,
+                        icon = R.drawable.ic_keyboard_arrow_up,
+                        label = if (vote > 0) "Remove upvote" else "Upvote",
+                        tint = upvoteTint,
+                        onClick = callbacks.onUpvote,
+                    )
+                    MediaCircleButton(
+                        icon = R.drawable.ic_keyboard_arrow_down,
+                        label = if (vote < 0) "Remove downvote" else "Downvote",
+                        tint = downvoteTint,
+                        onClick = callbacks.onDownvote,
                     )
                 }
-                val vote = story.vote ?: 0
-                val upvoteTint by animateColorAsState(
-                    targetValue = if (vote > 0) MediaColors.upvote else Color.White,
-                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                    label = "storyUpvoteTint",
-                )
-                val downvoteTint by animateColorAsState(
-                    targetValue = if (vote < 0) MediaColors.downvote else Color.White,
-                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                    label = "storyDownvoteTint",
-                )
-                MediaCircleButton(
-                    icon = R.drawable.ic_keyboard_arrow_up,
-                    label = if (vote > 0) "Remove upvote" else "Upvote",
-                    tint = upvoteTint,
-                    onClick = callbacks.onUpvote,
-                )
-                MediaCircleButton(
-                    icon = R.drawable.ic_keyboard_arrow_down,
-                    label = if (vote < 0) "Remove downvote" else "Downvote",
-                    tint = downvoteTint,
-                    onClick = callbacks.onDownvote,
-                )
             }
         }
+    }
+}
+
+/** On a reshared story: opens the story it came from. */
+@Composable
+private fun OriginalStoryButton(original: Story, onClick: () -> Unit) {
+    val person = original.authorProfile
+    Row(
+        modifier = Modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(50))
+            .background(MediaColors.control)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(start = 8.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Avatar(userId = original.author, name = person?.name ?: "Someone", size = 32.dp, revision = person?.revision)
+        Text(
+            text = if (person != null) "View @${person.username}'s story" else "View original story",
+            style = MaterialTheme.typography.labelLargeEmphasized,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
     }
 }
 

@@ -283,6 +283,8 @@ data class Story(
     /** Set on a reshared story: whose story it was, and the story whose photo or video to show. */
     val resharedFrom: UserProfile? = null,
     val mediaId: String? = null,
+    /** The story this one reshares, as far as the server tells: without when it was posted, its votes or its poll. */
+    val original: Story? = null,
 )
 
 @Serializable

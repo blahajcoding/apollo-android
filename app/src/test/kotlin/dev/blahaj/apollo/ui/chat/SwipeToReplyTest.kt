@@ -37,7 +37,7 @@ class SwipeToReplyTest : ScreenshotTest() {
     private fun replying(): Int = compose.onAllNodes(hasText("Replying to", substring = true)).fetchSemanticsNodes().size
 
     @Test
-    fun pullingAMessageToTheRightAnswersIt() {
+    fun pullingTheirMessageToTheRightAnswersIt() {
         pull(THEIRS, 110, letGo = false)
         compose.onRoot().captureRoboImage("../.crew/shots/swipe_to_reply.png")
         assertEquals("not before letting go", 0, replying())
@@ -47,15 +47,21 @@ class SwipeToReplyTest : ScreenshotTest() {
     }
 
     @Test
-    fun yourOwnMessageToo() {
+    fun pullingYourOwnMessageToTheLeftAnswersIt() {
         pull(MINE, 110)
+        assertEquals("not to the right", 0, replying())
+        pull(MINE, -110, letGo = false)
+        compose.onRoot().captureRoboImage("../.crew/shots/swipe_to_reply_mine.png")
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
         assertEquals(1, replying())
     }
 
     @Test
-    fun aShortPullOrOneToTheLeftDoesNothing() {
+    fun aShortPullOrOneTheWrongWayDoesNothing() {
         pull(THEIRS, 40)
         pull(THEIRS, -110)
+        pull(MINE, -40)
         assertEquals(0, replying())
     }
 }

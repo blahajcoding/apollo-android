@@ -482,6 +482,13 @@ internal fun StoryViewerScreenInternal(
                 },
                 onReply = { showReply = true },
                 onOpenAuthor = { showProfile = true },
+                onOpenOriginal = {
+                    story.original?.let { original ->
+                        val key = "original-${original.id}"
+                        StoryViewerSource.put(key, listOf(original))
+                        nav.go(Route.StoryViewer(authorId = original.author, storyId = original.id, source = key))
+                    }
+                },
                 onUpvote = {
                     val nextVote = if ((story.vote ?: 0) > 0) 0 else 1
                     scope.launch {
