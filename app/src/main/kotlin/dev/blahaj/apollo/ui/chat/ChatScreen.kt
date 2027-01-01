@@ -1,5 +1,6 @@
 package dev.blahaj.apollo.ui.chat
 
+import dev.blahaj.apollo.ui.theme.pageBackground
 import androidx.compose.ui.unit.coerceAtMost
 import dev.blahaj.apollo.ui.nav.LocalPaneBack
 import dev.blahaj.apollo.ui.nav.PaneBack
@@ -1172,8 +1173,9 @@ fun ChatContent(
     val replyTarget = ui.replyToSeq?.let { targetSeq -> messages.firstOrNull { it.seq == targetSeq } }
 
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = scheme.surface,
+        modifier = Modifier.fillMaxSize().pageBackground(),
+        containerColor = Color.Transparent,
+        contentColor = scheme.onSurface,
         topBar = {
             if (ui.search != null) {
                 ChatSearchBar(ui.search, onSearch, onSearchOlder, onSearchNewer, onSearchClose)
@@ -2001,151 +2003,154 @@ private fun ChatBubbleLayout(
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "bubbleScale",
     )
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = gapBefore)
-            .graphicsLayer { alpha = if (dimmed) 0.4f else 1f },
-    ) {
-        val maxBubble = (maxWidth * 0.78f).coerceAtMost(MAX_BUBBLE_WIDTH)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
-            verticalAlignment = Alignment.Bottom,
+    // A message being sent has no number to answer yet.
+    SwipeToReply(onReply = onReply.takeIf { onLongPress != null && !selected && !dimmed }) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = gapBefore)
+                .graphicsLayer { alpha = if (dimmed) 0.4f else 1f },
         ) {
-            if (groupRoom && !mine) {
-                if (showAvatar && senderProfile != null) {
-                    Avatar(senderProfile.id, senderProfile.name, 28.dp, revision = senderProfile.revision)
-                } else {
-                    Spacer(Modifier.size(28.dp))
-                }
-                Spacer(Modifier.width(8.dp))
-            }
-            Column(
-                modifier = Modifier.widthIn(max = maxBubble),
-                horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+            val maxBubble = (maxWidth * 0.78f).coerceAtMost(MAX_BUBBLE_WIDTH)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+                verticalAlignment = Alignment.Bottom,
             ) {
-                if (selected) {
-                    ReactionPicker(onReact = onReact, onMore = onMoreReactions)
-                    Spacer(Modifier.height(8.dp))
+                if (groupRoom && !mine) {
+                    if (showAvatar && senderProfile != null) {
+                        Avatar(senderProfile.id, senderProfile.name, 28.dp, revision = senderProfile.revision)
+                    } else {
+                        Spacer(Modifier.size(28.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
                 }
-                if (groupRoom && showSender) {
-                    Text(
-                        text = senderName,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
-                    )
-                }
-                val container = when {
-                    highlighted -> scheme.secondaryContainer
-                    mine -> scheme.primaryContainer
-                    else -> scheme.surfaceContainerHigh
-                }
-                val contentColor = when {
-                    highlighted -> scheme.onSecondaryContainer
-                    mine -> scheme.onPrimaryContainer
-                    else -> scheme.onSurface
-                }
-                Box {
-                    Surface(
-                        shape = bubbleShape(position, mine),
-                        color = container,
-                        contentColor = contentColor,
-                        modifier = Modifier
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                            }
-                            .combinedClickable(
-                                enabled = onLongPress != null,
-                                onClickLabel = when {
-                                    spec.card != null && !spec.card.card.isGone -> "Open story"
-                                    mine && groupRoom && !selected && onLongPress != null -> "See who read it"
-                                    onLongPress != null -> "Message actions"
-                                    else -> null
-                                },
-                                role = Role.Button,
-                                onLongClickLabel = if (onLongPress != null) "Open message actions" else null,
-                                onLongClick = onLongPress?.let {
-                                    {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        it()
-                                    }
-                                },
-                                onClick = onTap,
-                            )
-                            .semantics {
-                                contentDescription = bubbleDescription(senderName, position, spec, mine)
-                                if (onLongPress != null) {
-                                    customActions = buildList {
-                                        add(
-                                            CustomAccessibilityAction("React") {
-                                                onLongPress()
-                                                true
-                                            },
-                                        )
-                                        add(CustomAccessibilityAction("Reply") { onReply(); true })
-                                        if (onCopy != null) add(CustomAccessibilityAction("Copy") { onCopy(); true })
-                                        if (onEdit != null) add(CustomAccessibilityAction("Edit") { onEdit(); true })
-                                        if (mine) add(CustomAccessibilityAction("Unsend") { onUnsend(); true })
-                                    }
-                                }
-                            },
-                    ) {
-                        BubbleContent(
-                            spec = spec,
-                            mine = mine,
-                            highlighted = highlighted,
-                            container = container,
-                            onLongPress = onLongPress,
-                            onQuoteClick = onQuoteClick,
-                            onAnswerInvitation = onAnswerInvitation,
+                Column(
+                    modifier = Modifier.widthIn(max = maxBubble),
+                    horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+                ) {
+                    if (selected) {
+                        ReactionPicker(onReact = onReact, onMore = onMoreReactions)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    if (groupRoom && showSender) {
+                        Text(
+                            text = senderName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
                         )
                     }
-                    if (spec.reactions.isNotEmpty()) {
-                        Row(
+                    val container = when {
+                        highlighted -> scheme.secondaryContainer
+                        mine -> scheme.primaryContainer
+                        else -> scheme.surfaceContainerHigh
+                    }
+                    val contentColor = when {
+                        highlighted -> scheme.onSecondaryContainer
+                        mine -> scheme.onPrimaryContainer
+                        else -> scheme.onSurface
+                    }
+                    Box {
+                        Surface(
+                            shape = bubbleShape(position, mine),
+                            color = container,
+                            contentColor = contentColor,
                             modifier = Modifier
-                                .align(if (mine) Alignment.BottomStart else Alignment.BottomEnd)
-                                .offset(y = 10.dp)
-                                .padding(horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            spec.reactions.forEach { reaction ->
-                                ReactionChip(
-                                    reaction = reaction,
-                                    onClick = { onReactionClick(reaction.emoji) },
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                }
+                                .combinedClickable(
+                                    enabled = onLongPress != null,
+                                    onClickLabel = when {
+                                        spec.card != null && !spec.card.card.isGone -> "Open story"
+                                        mine && groupRoom && !selected && onLongPress != null -> "See who read it"
+                                        onLongPress != null -> "Message actions"
+                                        else -> null
+                                    },
+                                    role = Role.Button,
+                                    onLongClickLabel = if (onLongPress != null) "Open message actions" else null,
+                                    onLongClick = onLongPress?.let {
+                                        {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            it()
+                                        }
+                                    },
+                                    onClick = onTap,
                                 )
+                                .semantics {
+                                    contentDescription = bubbleDescription(senderName, position, spec, mine)
+                                    if (onLongPress != null) {
+                                        customActions = buildList {
+                                            add(
+                                                CustomAccessibilityAction("React") {
+                                                    onLongPress()
+                                                    true
+                                                },
+                                            )
+                                            add(CustomAccessibilityAction("Reply") { onReply(); true })
+                                            if (onCopy != null) add(CustomAccessibilityAction("Copy") { onCopy(); true })
+                                            if (onEdit != null) add(CustomAccessibilityAction("Edit") { onEdit(); true })
+                                            if (mine) add(CustomAccessibilityAction("Unsend") { onUnsend(); true })
+                                        }
+                                    }
+                                },
+                        ) {
+                            BubbleContent(
+                                spec = spec,
+                                mine = mine,
+                                highlighted = highlighted,
+                                container = container,
+                                onLongPress = onLongPress,
+                                onQuoteClick = onQuoteClick,
+                                onAnswerInvitation = onAnswerInvitation,
+                            )
+                        }
+                        if (spec.reactions.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .align(if (mine) Alignment.BottomStart else Alignment.BottomEnd)
+                                    .offset(y = 10.dp)
+                                    .padding(horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                spec.reactions.forEach { reaction ->
+                                    ReactionChip(
+                                        reaction = reaction,
+                                        onClick = { onReactionClick(reaction.emoji) },
+                                    )
+                                }
                             }
                         }
                     }
+                    if (spec.reactions.isNotEmpty()) {
+                        Spacer(Modifier.height(14.dp))
+                    }
+                    if (selected) {
+                        Spacer(Modifier.height(8.dp))
+                        MessageActionMenu(
+                            mine = mine,
+                            onReply = onReply,
+                            onCopy = onCopy,
+                            onUnsend = onUnsend,
+                            onEdit = onEdit,
+                            onReport = onReport,
+                        )
+                    } else if (status != null) {
+                        BubbleStatusRow(status = status, mine = mine, onRetry = onRetry, onDelete = onDelete)
+                    }
                 }
-                if (spec.reactions.isNotEmpty()) {
-                    Spacer(Modifier.height(14.dp))
-                }
-                if (selected) {
-                    Spacer(Modifier.height(8.dp))
-                    MessageActionMenu(
-                        mine = mine,
-                        onReply = onReply,
-                        onCopy = onCopy,
-                        onUnsend = onUnsend,
-                        onEdit = onEdit,
-                        onReport = onReport,
-                    )
-                } else if (status != null) {
-                    BubbleStatusRow(status = status, mine = mine, onRetry = onRetry, onDelete = onDelete)
-                }
-            }
-            if (groupRoom && mine) {
-                Spacer(Modifier.width(8.dp))
-                if (showAvatar && senderProfile != null) {
-                    Avatar(senderProfile.id, senderProfile.name, 28.dp, revision = senderProfile.revision)
-                } else {
-                    Spacer(Modifier.size(28.dp))
+                if (groupRoom && mine) {
+                    Spacer(Modifier.width(8.dp))
+                    if (showAvatar && senderProfile != null) {
+                        Avatar(senderProfile.id, senderProfile.name, 28.dp, revision = senderProfile.revision)
+                    } else {
+                        Spacer(Modifier.size(28.dp))
+                    }
                 }
             }
         }

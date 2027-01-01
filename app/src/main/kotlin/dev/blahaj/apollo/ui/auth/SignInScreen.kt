@@ -1,5 +1,6 @@
 package dev.blahaj.apollo.ui.auth
 
+import dev.blahaj.apollo.ui.theme.textScale
 import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
@@ -369,7 +370,7 @@ fun SignInContent(
             .imePadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
-        val compact = maxHeight < 560.dp || LocalDensity.current.fontScale >= 1.7f
+        val compact = maxHeight < 560.dp || textScale() >= 1.7f
         if (compact) {
             Column(
                 modifier = Modifier

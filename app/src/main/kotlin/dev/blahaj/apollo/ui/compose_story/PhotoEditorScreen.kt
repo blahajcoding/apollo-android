@@ -1,5 +1,6 @@
 package dev.blahaj.apollo.ui.compose_story
 
+import dev.blahaj.apollo.ui.theme.textScale
 import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -1324,7 +1325,7 @@ private fun AudienceChoice(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (LocalDensity.current.fontScale < 1.5f) {
+        if (textScale() < 1.5f) {
             Icon(painterResource(if (selected) selectedIcon else icon), contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
         }
@@ -1447,7 +1448,7 @@ private fun EditorLayerItem(
 ) {
     val density = LocalDensity.current
     val gestureModifier = Modifier
-        .placeCenter(layer.x.toFloat() * canvasPxW, layer.y.toFloat() * canvasPxH, mayOutgrowParent = layer.kind == LAYER_TEXT)
+        .placeCenter(layer.x.toFloat() * canvasPxW, layer.y.toFloat() * canvasPxH, mayOutgrowParent = true)
         .graphicsLayer {
             rotationZ = layer.rotation.toFloat()
             scaleX = layer.scale.toFloat()
@@ -1467,8 +1468,9 @@ private fun EditorLayerItem(
             onMove = { callbacks.onTransformLayer(layer.id, it.x, it.y, it.scale, it.rotation) },
             onMoveEnd = { callbacks.onTransformEnd(layer.id, it) },
             onGuides = onGuides,
-                onToolbarProximity = onToolbarProximity,
+            onToolbarProximity = onToolbarProximity,
         )
+        .touchMargin(layer.scale, selected)
         .then(
             if (selected) {
                 Modifier.drawWithContent {
@@ -1556,18 +1558,12 @@ private fun EditorPollItem(
     val currentCallbacks = rememberUpdatedState(callbacks)
     val cardWidth = canvasW * POLL_WIDTH_FRACTION
     val gestureModifier = Modifier
-        .placeCenter(poll.x.toFloat() * canvasPxW, poll.y.toFloat() * canvasPxH)
-        .width(cardWidth)
+        .placeCenter(poll.x.toFloat() * canvasPxW, poll.y.toFloat() * canvasPxH, mayOutgrowParent = true)
         .graphicsLayer {
             rotationZ = poll.rotation.toFloat()
             scaleX = poll.scale.toFloat()
             scaleY = poll.scale.toFloat()
             transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
-        }
-        .onGloballyPositioned { coords ->
-            if (coords.size.width > 0) {
-                currentCallbacks.value.onPollAspect(coords.size.height.toDouble() / coords.size.width)
-            }
         }
         .stickerGestures(
             key = POLL_SELECTION_ID,
@@ -1582,8 +1578,15 @@ private fun EditorPollItem(
             onMove = { callbacks.onTransformPoll(it.x, it.y, it.scale, it.rotation) },
             onMoveEnd = { callbacks.onTransformEnd(POLL_SELECTION_ID, it) },
             onGuides = onGuides,
-                onToolbarProximity = onToolbarProximity,
+            onToolbarProximity = onToolbarProximity,
         )
+        .touchMargin(poll.scale, selected)
+        .width(cardWidth)
+        .onGloballyPositioned { coords ->
+            if (coords.size.width > 0) {
+                currentCallbacks.value.onPollAspect(coords.size.height.toDouble() / coords.size.width)
+            }
+        }
         .then(
             if (selected) {
                 Modifier.drawWithContent {

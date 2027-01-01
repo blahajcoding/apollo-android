@@ -1,5 +1,7 @@
 package dev.blahaj.apollo.ui.notifications
 
+import androidx.compose.ui.graphics.Color
+import dev.blahaj.apollo.ui.theme.pageBackground
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -287,8 +289,9 @@ fun NotificationsContent(
     val pullState = rememberPullToRefreshState()
 
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = scheme.surface,
+        modifier = Modifier.fillMaxSize().pageBackground(),
+        containerColor = Color.Transparent,
+        contentColor = scheme.onSurface,
         topBar = {
             ApolloTopBar(
                 title = "Notifications",

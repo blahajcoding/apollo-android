@@ -101,6 +101,8 @@ private fun animateExtended(target: ApolloExtendedColors, spec: FiniteAnimationS
 fun ApolloTheme(
     accent: ApolloAccent = ApolloAccent.Mono,
     dark: Boolean = isSystemInDarkTheme(),
+    background: AppBackground = AppBackground.Accent,
+    textSize: Float = 1f,
     content: @Composable () -> Unit,
 ) {
     ThemedSystemBars(dark)
@@ -108,16 +110,18 @@ fun ApolloTheme(
     val reduced = reducedMotion()
     val motion = if (reduced) MotionScheme.standard() else MotionScheme.expressive()
     val spec: FiniteAnimationSpec<Color> = if (reduced) snap() else motion.defaultEffectsSpec()
-    val targetScheme: ColorScheme = apolloColorScheme(accent, dark)
+    val base: ColorScheme = apolloColorScheme(accent, dark)
         ?: if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val targetScheme = remember(base, background, dark) { background.applyTo(base, dark) }
+    val typography = remember(textSize) { ApolloTypography.scaled(textSize) }
     val scheme = animateScheme(targetScheme, spec)
     val extended = animateExtended(if (dark) ExtendedDark else ExtendedLight, spec)
-    CompositionLocalProvider(LocalExtendedColors provides extended) {
+    CompositionLocalProvider(LocalExtendedColors provides extended, LocalFireworks provides (background == AppBackground.NewYear), LocalTextSize provides textSize) {
         MaterialExpressiveTheme(
             colorScheme = scheme,
             motionScheme = motion,
             shapes = ApolloShapes,
-            typography = ApolloTypography,
+            typography = typography,
         ) {
             // Screens draw straight on the window, not in a Surface; without this their text would be black in dark theme.
             CompositionLocalProvider(LocalContentColor provides scheme.onSurface, content = content)

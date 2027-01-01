@@ -1,5 +1,7 @@
 package dev.blahaj.apollo.ui.home
 
+import androidx.compose.ui.graphics.Color
+import dev.blahaj.apollo.ui.theme.pageBackground
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
@@ -389,8 +391,9 @@ fun HomeContent(
     val hasStoryContent = stories.isNotEmpty() || notes.isNotEmpty()
 
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = scheme.surface,
+        modifier = Modifier.fillMaxSize().pageBackground(),
+        containerColor = Color.Transparent,
+        contentColor = scheme.onSurface,
         topBar = {
             TopAppBar(
                 title = {
