@@ -1,8 +1,6 @@
 package dev.blahaj.apollo.ui.search
 
 import dev.blahaj.apollo.ui.theme.textScale
-import androidx.compose.ui.graphics.Color
-import dev.blahaj.apollo.ui.theme.pageBackground
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.AnimatedContent
@@ -371,9 +369,8 @@ fun SearchContent(
     }
 
     Scaffold(
-        modifier = Modifier.fillMaxSize().pageBackground(),
-        containerColor = Color.Transparent,
-        contentColor = scheme.onSurface,
+        modifier = Modifier.fillMaxSize(),
+        containerColor = scheme.surface,
         topBar = {
             ApolloTopBar(
                 title = "Search",

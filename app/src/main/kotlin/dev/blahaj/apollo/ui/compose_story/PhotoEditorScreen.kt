@@ -137,7 +137,6 @@ import dev.blahaj.apollo.ui.nav.Route
 import dev.blahaj.apollo.ui.nav.Tab
 import dev.blahaj.apollo.ui.theme.LayoutBackgrounds
 import dev.blahaj.apollo.ui.theme.MediaColors
-import dev.blahaj.apollo.ui.theme.emberBrush
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -190,6 +189,7 @@ class EditorCallbacks(
     val onDeleteSelected: () -> Unit = {},
     val onPollAspect: (Double) -> Unit = {},
     val onTrim: () -> Unit = {},
+    val onBackground: (StoryBackground) -> Unit = {},
     val onMute: () -> Unit = {},
 )
 
@@ -482,6 +482,9 @@ fun PhotoEditorScreen(draftId: String) {
                 onTrim = {
                     selectedId = null
                     trim = loaded.video?.let { it.startMs to it.endMs }
+                },
+                onBackground = { chosen ->
+                    if (chosen.name != loaded.background) updateDraft(true) { it.copy(background = chosen.name) }
                 },
                 onMute = {
                     updateDraft(true) { it.copy(video = it.video?.copy(muted = !it.video.muted)) }
@@ -909,7 +912,7 @@ fun PhotoEditorContent(
                 else -> Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .drawBehind { drawRect(brush = emberBrush(size.width, size.height)) },
+                        .drawBehind { drawStoryBackground(StoryBackground.named(draft.background)) },
                 )
             }
 
@@ -1132,6 +1135,12 @@ fun PhotoEditorContent(
                         }
                         PillAction(R.drawable.ic_delete, "Delete layer", callbacks.onDeleteSelected)
                     }
+                } else if (draft.showsBackground && state.postError == null && !state.posting && !state.posted) {
+                    StoryBackgroundStrip(
+                        selected = StoryBackground.named(draft.background),
+                        onSelect = callbacks.onBackground,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    )
                 }
                 state.postError?.let { message ->
                     SwipeAway(onDismiss = callbacks.onDismissError) {

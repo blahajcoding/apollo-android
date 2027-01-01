@@ -1,7 +1,5 @@
 package dev.blahaj.apollo.ui.settings
 
-import androidx.compose.ui.graphics.Color
-import dev.blahaj.apollo.ui.theme.pageBackground
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -238,10 +236,8 @@ fun SettingsContent(
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
-            .pageBackground()
             .nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = Color.Transparent,
-        contentColor = scheme.onSurface,
+        containerColor = scheme.surface,
         topBar = {
             ApolloTopBar(
                 title = "Settings",

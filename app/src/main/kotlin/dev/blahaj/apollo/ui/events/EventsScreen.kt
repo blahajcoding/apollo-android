@@ -1,7 +1,6 @@
 package dev.blahaj.apollo.ui.events
 
 import dev.blahaj.apollo.ui.theme.textScale
-import dev.blahaj.apollo.ui.theme.pageBackground
 import androidx.compose.foundation.background
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
@@ -169,9 +168,8 @@ fun EventsContent(
     val sections = splitEvents(state.events, state.meId)
 
     Scaffold(
-        modifier = Modifier.fillMaxSize().pageBackground(),
-        containerColor = Color.Transparent,
-        contentColor = scheme.onSurface,
+        modifier = Modifier.fillMaxSize(),
+        containerColor = scheme.surface,
         topBar = {
             ApolloTopBar(
                 title = "Events",

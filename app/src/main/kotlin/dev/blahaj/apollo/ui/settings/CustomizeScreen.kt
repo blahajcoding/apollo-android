@@ -1,31 +1,17 @@
 package dev.blahaj.apollo.ui.settings
 
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextAlign
 import dev.blahaj.apollo.data.TEXT_SIZES
-import dev.blahaj.apollo.ui.theme.AppBackground
-import dev.blahaj.apollo.ui.theme.Rocket
-import dev.blahaj.apollo.ui.theme.apolloColorScheme
-import dev.blahaj.apollo.ui.theme.drawRocket
-import java.time.LocalDate
 import kotlin.math.roundToInt
-import kotlin.random.Random
-import dev.blahaj.apollo.ui.theme.pageBackground
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -103,7 +89,6 @@ fun CustomizeScreen() {
         onBack = { navigator.back() },
         onAppearance = { appearance -> scope.launch { store.setAppearance(appearance) } },
         onAccent = { name -> scope.launch { store.setAccent(name) } },
-        onBackground = { name -> scope.launch { store.setBackground(name) } },
         onTextSize = { size -> scope.launch { store.setTextSize(size) } },
     )
 }
@@ -115,9 +100,7 @@ fun CustomizeContent(
     onBack: () -> Unit = {},
     onAppearance: (Appearance) -> Unit = {},
     onAccent: (String) -> Unit = {},
-    onBackground: (String) -> Unit = {},
     onTextSize: (Float) -> Unit = {},
-    today: LocalDate = LocalDate.now(),
 ) {
     val scheme = MaterialTheme.colorScheme
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -129,10 +112,8 @@ fun CustomizeContent(
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
-            .pageBackground()
             .nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = Color.Transparent,
-        contentColor = scheme.onSurface,
+        containerColor = scheme.surface,
         topBar = {
             ApolloTopBar(
                 title = "Customize",
@@ -214,19 +195,6 @@ fun CustomizeContent(
             }
             item { SectionHeader(title = "Text size") }
             item { TextSizeSlider(settings.textSize, onTextSize) }
-            item { SectionHeader(title = "Background") }
-            item {
-                BackgroundChoice(
-                    offered = AppBackground.entries.filter { it.isOffered(today) },
-                    selected = AppBackground.named(settings.background, today),
-                    accent = selectedAccent,
-                    isDark = isDark,
-                    onSelect = {
-                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        onBackground(it.name)
-                    },
-                )
-            }
             item { SectionHeader(title = "Accent color") }
             item {
                 val accents = ApolloAccent.entries
@@ -326,73 +294,6 @@ private fun TextSizeSlider(size: Float, onChange: (Float) -> Unit) {
                 TextButton(onClick = { onChange(1f) }, shapes = ButtonDefaults.shapes(), modifier = Modifier.align(Alignment.End)) { Text("Reset") }
             }
         }
-    }
-}
-
-@Composable
-private fun BackgroundChoice(
-    offered: List<AppBackground>,
-    selected: AppBackground,
-    accent: ApolloAccent,
-    isDark: Boolean,
-    onSelect: (AppBackground) -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val context = LocalContext.current
-    val base = remember(accent, isDark, context) {
-        apolloColorScheme(accent, isDark) ?: if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    }
-    FlowRow(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        maxItemsInEachRow = 4,
-    ) {
-        offered.forEach { background ->
-            val chosen = background == selected
-            val colors = remember(base, background, isDark) { background.applyTo(base, isDark) }
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .selectable(selected = chosen, role = Role.RadioButton, onClick = { if (!chosen) onSelect(background) })
-                    .padding(4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Canvas(
-                    Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(colors.surface)
-                        .border(if (chosen) 3.dp else 1.dp, if (chosen) scheme.primary else scheme.outlineVariant, RoundedCornerShape(20.dp)),
-                ) {
-                    val line = Size(size.width * 0.5f, size.height * 0.16f)
-                    val round = CornerRadius(line.height / 2)
-                    drawRoundRect(colors.surfaceContainerHighest, Offset(size.width * 0.18f, size.height * 0.3f), line, round)
-                    drawRoundRect(colors.primary, Offset(size.width * 0.32f, size.height * 0.54f), line, round)
-                    if (background == AppBackground.NewYear) {
-                        drawRocket(Rocket(Random(4)), 0.62f, if (isDark) Color(0xFFFFD166) else Color(0xFFD6336C), Offset(size.width * 0.72f, size.height * 0.26f))
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = background.label,
-                    style = if (chosen) MaterialTheme.typography.labelMediumEmphasized else MaterialTheme.typography.labelMedium,
-                    color = if (chosen) scheme.onSurface else scheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
-        // Keeps the last row's tiles under the ones above.
-        repeat((4 - offered.size % 4) % 4) { Spacer(Modifier.weight(1f)) }
-    }
-    if (AppBackground.NewYear in offered) {
-        Text(
-            text = "New Year has fireworks and is here until 10 January.",
-            style = MaterialTheme.typography.bodySmall,
-            color = scheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
-        )
     }
 }
 

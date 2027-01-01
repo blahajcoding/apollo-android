@@ -1,6 +1,5 @@
 package dev.blahaj.apollo.ui.chat
 
-import dev.blahaj.apollo.ui.theme.pageBackground
 import androidx.compose.ui.unit.coerceAtMost
 import dev.blahaj.apollo.ui.nav.LocalPaneBack
 import dev.blahaj.apollo.ui.nav.PaneBack
@@ -1173,9 +1172,8 @@ fun ChatContent(
     val replyTarget = ui.replyToSeq?.let { targetSeq -> messages.firstOrNull { it.seq == targetSeq } }
 
     Scaffold(
-        modifier = Modifier.fillMaxSize().pageBackground(),
-        containerColor = Color.Transparent,
-        contentColor = scheme.onSurface,
+        modifier = Modifier.fillMaxSize(),
+        containerColor = scheme.surface,
         topBar = {
             if (ui.search != null) {
                 ChatSearchBar(ui.search, onSearch, onSearchOlder, onSearchNewer, onSearchClose)

@@ -11,6 +11,8 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import androidx.compose.ui.graphics.Canvas as ComposeCanvas
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextPainter
@@ -28,7 +30,6 @@ import dev.blahaj.apollo.ui.video.VideoClip
 import dev.blahaj.apollo.ui.video.VideoExport
 import dev.blahaj.apollo.ui.video.VideoInfo
 import dev.blahaj.apollo.ui.video.VideoTools
-import dev.blahaj.apollo.ui.theme.EmberStops
 import dev.blahaj.apollo.ui.theme.LayoutBackgrounds
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -128,7 +129,9 @@ object StoryBakery {
             val w = width.toFloat()
             val h = height.toFloat()
             if (!layersOnly) when (val background = plan.background) {
-                BakeBackground.Ember -> drawEmber(canvas, w, h)
+                is BakeBackground.Plain -> CanvasDrawScope().draw(ONE_TO_ONE, LayoutDirection.Ltr, ComposeCanvas(canvas), Size(w, h)) {
+                    drawStoryBackground(background.background)
+                }
                 is BakeBackground.Image -> drawPhotoBackground(context, canvas, background, w, h)
                 is BakeBackground.Screenshot -> drawScreenshotLayout(context, canvas, text, background, w, h)
             }
@@ -164,15 +167,6 @@ object StoryBakery {
         maxEdge: Int,
     ): Bitmap = decodeDraftPhoto(context, path, mirrored, maxEdge)
         ?: throw IllegalStateException(UNREADABLE_PHOTO)
-
-    private fun drawEmber(canvas: Canvas, w: Float, h: Float) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val colors = EmberStops.map { it.second.toArgb() }.toIntArray()
-        val stops = EmberStops.map { it.first }.toFloatArray()
-        paint.shader = LinearGradient(w * 0.25f, 0f, w * 0.75f, h, colors, stops, Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, w, h, paint)
-        paint.shader = null
-    }
 
     private suspend fun drawPhotoBackground(
         context: Context,

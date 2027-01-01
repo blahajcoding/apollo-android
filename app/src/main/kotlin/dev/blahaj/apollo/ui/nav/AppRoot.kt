@@ -1,7 +1,5 @@
 package dev.blahaj.apollo.ui.nav
 
-import dev.blahaj.apollo.ui.theme.AppBackground
-import java.time.LocalDate
 import android.Manifest
 import android.content.Context
 import android.os.Build
@@ -134,7 +132,7 @@ fun AppRoot(
     }
     val accent = runCatching { ApolloAccent.valueOf(settings.accent) }.getOrDefault(ApolloAccent.Dynamic)
     CompositionLocalProvider(LocalSettingsStore provides graph.settings, LocalAppLayout provides layout) {
-        ApolloTheme(accent = accent, dark = dark, background = AppBackground.named(settings.background, LocalDate.now()), textSize = settings.textSize) {
+        ApolloTheme(accent = accent, dark = dark, textSize = settings.textSize) {
             val repo by graph.repo.collectAsState()
             val expired by graph.sessionExpired.collectAsState()
             val authActions = remember(graph) {

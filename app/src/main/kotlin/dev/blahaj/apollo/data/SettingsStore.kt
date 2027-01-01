@@ -47,10 +47,6 @@ class SettingsStore(context: Context, scope: CoroutineScope = CoroutineScope(Sup
         dataStore.edit { it[Keys.ACCENT] = value }
     }
 
-    suspend fun setBackground(value: String) {
-        dataStore.edit { it[Keys.BACKGROUND] = value }
-    }
-
     suspend fun setTextSize(value: Float) {
         dataStore.edit { it[Keys.TEXT_SIZE] = value.coerceIn(TEXT_SIZES) }
     }
@@ -74,7 +70,6 @@ class SettingsStore(context: Context, scope: CoroutineScope = CoroutineScope(Sup
     private fun Preferences.toSettings(): AppSettings = AppSettings(
         appearance = this[Keys.APPEARANCE]?.let { runCatching { Appearance.valueOf(it) }.getOrNull() } ?: Appearance.System,
         accent = this[Keys.ACCENT] ?: DEFAULT_ACCENT,
-        background = this[Keys.BACKGROUND] ?: DEFAULT_BACKGROUND,
         textSize = this[Keys.TEXT_SIZE]?.takeIf { it.isFinite() }?.coerceIn(TEXT_SIZES) ?: 1f,
         showScores = this[Keys.SHOW_SCORES] ?: true,
         storyFilter = this[Keys.STORY_FILTER]?.let { runCatching { StoryFilter.valueOf(it) }.getOrNull() } ?: StoryFilter.All,
@@ -85,7 +80,6 @@ class SettingsStore(context: Context, scope: CoroutineScope = CoroutineScope(Sup
     private object Keys {
         val APPEARANCE = stringPreferencesKey("appearance")
         val ACCENT = stringPreferencesKey("accent")
-        val BACKGROUND = stringPreferencesKey("background")
         val TEXT_SIZE = floatPreferencesKey("text_size")
         val SHOW_SCORES = booleanPreferencesKey("show_scores")
         val STORY_FILTER = stringPreferencesKey("story_filter")
