@@ -363,7 +363,9 @@ object StorySerializer : JsonTransformingSerializer<Story>(Story.serializer()) {
                 original["image"]?.let { fields["image"] = it }
                 original["video"]?.let { fields["video"] = it }
             }
-            if (!isSet(element["text"])) original["text"]?.let { fields["text"] = it }
+            fields.remove("text")
+            original["text"]?.let { fields["text"] = it }
+            if (isSet(element["text"])) fields["caption"] = element.getValue("text")
         }
         return JsonObject(fields)
     }

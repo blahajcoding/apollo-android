@@ -1,9 +1,11 @@
 package dev.blahaj.apollo.ui.stories
 
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.blahaj.apollo.ScreenshotTest
@@ -29,6 +31,7 @@ class ReshareTest : ScreenshotTest() {
         created = ApolloTime(FIXED_NOW - 600),
         resharedFrom = ann,
         original = original,
+        caption = "Same here! Look at my street",
     )
 
     private val repo = demoRepo()
@@ -46,11 +49,19 @@ class ReshareTest : ScreenshotTest() {
     fun aReshareLeadsToTheOriginal() {
         val navigator = open(reshare, "card-shared")
         compose.onRoot().captureRoboImage("../.crew/shots/story_reshare.png")
+        compose.onNodeWithText("Same here! Look at my street").assertExists()
+        compose.onNodeWithText("First snow of the year").assertExists()
         compose.onNodeWithText("View @ann's story").performClick()
         compose.mainClock.advanceTimeBy(100)
         val route = navigator.routes.single() as Route.StoryViewer
         assertEquals("user-ann" to "orig", route.authorId to route.storyId)
         assertEquals(listOf(original), StoryViewerSource.get(route.source))
+    }
+
+    @Test
+    fun theCaptionShowsOnAPhotoToo() {
+        open(reshare.copy(image = "1", text = null, mediaId = "orig"), "card-shared")
+        compose.onNodeWithText("Same here! Look at my street").assertExists()
     }
 
     @Test
@@ -86,12 +97,15 @@ class ReshareTest : ScreenshotTest() {
                 compose.onNodeWithText("Anyone can see it.", substring = true).assertExists()
                 captureScreenRoboImage("../.crew/shots/story_reshare_sheet.png")
             }
+            compose.onNode(hasSetTextAction()).performTextInput("Wish I was there")
+            settle()
             compose.onNodeWithText("Add").performClick()
             settle()
         }
         val mine = repo.state.value!!.stories.single { it.original?.id == theirs.id }
         assertEquals(repo.me.value!!.id, mine.author)
         assertEquals(true, mine.public)
+        assertEquals("Wish I was there" to theirs.text, mine.caption to mine.text)
     }
 
     @Test

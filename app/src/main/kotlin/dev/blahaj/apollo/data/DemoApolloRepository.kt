@@ -497,7 +497,8 @@ class DemoApolloRepository(
         val mine = Story(
             id = "story-${idCounter++}",
             author = me.id,
-            text = text.ifBlank { story.text },
+            text = story.text,
+            caption = text.ifBlank { null },
             score = 0,
             vote = 0,
             image = story.image,

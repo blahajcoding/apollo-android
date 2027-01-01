@@ -285,6 +285,8 @@ data class Story(
     val mediaId: String? = null,
     /** The story this one reshares, as far as the server tells: without when it was posted, its votes or its poll. */
     val original: Story? = null,
+    /** What was written when resharing. [text] is then what the original says. */
+    val caption: String? = null,
 )
 
 @Serializable

@@ -514,6 +514,7 @@ fun StoryViewerContent(
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            story.caption?.takeIf { it.isNotBlank() }?.let { ReshareCaption(it) }
             story.original?.let { OriginalStoryButton(it, callbacks.onOpenOriginal) }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -615,6 +616,26 @@ fun StoryViewerContent(
             }
         }
     }
+}
+
+/** On a reshared story: what was written with it. A long one opens with a tap. */
+@Composable
+private fun ReshareCaption(text: String) {
+    var expanded by remember(text) { mutableStateOf(false) }
+    var overflow by remember(text) { mutableStateOf(false) }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyLarge,
+        color = Color.White,
+        maxLines = if (expanded) 16 else 4,
+        overflow = TextOverflow.Ellipsis,
+        onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow },
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(MediaColors.control)
+            .then(if (overflow) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    )
 }
 
 /** On a reshared story: opens the story it came from. */
