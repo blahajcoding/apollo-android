@@ -61,6 +61,23 @@ class GroupsAndSharingTest {
     }
 
     @Test
+    fun someoneElsesStoryIsAddedToMine() = runBlocking {
+        reply = """{"id":"new","created":5,"isPublic":true,"mentions":[]}"""
+        val made = client().reshareStory("ORIG", isPublic = true, text = "Look", clientID = "C1")
+        assertEquals("new", made.id)
+        assertEquals(true, made.isPublic)
+        assertLast("POST", "/story-reshares", """{"original":"orig","text":"Look","public":true,"clientID":"c1"}""")
+
+        client().reshareStory("orig", isPublic = false, clientID = "c2")
+        assertLast("POST", "/story-reshares", """{"original":"orig","text":"","public":false,"clientID":"c2"}""")
+
+        code = 409
+        reply = """{"error":"This story is unavailable or already on your story."}"""
+        val error = runCatching { client().reshareStory("orig", isPublic = false) }.exceptionOrNull() as ApolloApiException
+        assertEquals("This story is unavailable or already on your story.", error.apiMessage)
+    }
+
+    @Test
     fun invitationsAreTakenBackAndAnswered() = runBlocking {
         val client = client()
         reply = """{"status":"revoked"}"""

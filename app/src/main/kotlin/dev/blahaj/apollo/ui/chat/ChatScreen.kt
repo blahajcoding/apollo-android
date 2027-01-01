@@ -149,6 +149,7 @@ import dev.blahaj.apollo.data.lastMessage
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import dev.blahaj.apollo.R
 import dev.blahaj.apollo.client.Message
@@ -169,6 +170,7 @@ import dev.blahaj.apollo.data.PendingStatus
 import dev.blahaj.apollo.data.Photos
 import dev.blahaj.apollo.data.SyncStatus
 import dev.blahaj.apollo.data.roomTitle
+import dev.blahaj.apollo.data.sendsReceipts
 import dev.blahaj.apollo.data.userMessage
 import dev.blahaj.apollo.ui.LocalNavigator
 import dev.blahaj.apollo.ui.LocalRepo
@@ -219,6 +221,7 @@ private const val TYPING_IDLE_MS = 5_000L
 /** Plays the video of a message. */
 private val LocalOpenVideo = staticCompositionLocalOf<(Long) -> Unit> { {} }
 internal val LocalOpenPhoto = staticCompositionLocalOf<(Long?, ChatPhotoSource) -> Unit> { { _, _ -> } }
+internal val LocalOpeningSnapSeq = staticCompositionLocalOf<Long?> { null }
 internal val LocalOpenSnap = staticCompositionLocalOf<(Long) -> Unit> { {} }
 internal val LocalOpenedSnapSeqs = staticCompositionLocalOf<Set<Long>> { emptySet() }
 
@@ -290,13 +293,15 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     var replyToSeq by rememberSaveable(roomId) { mutableStateOf<Long?>(null) }
     var unsendConfirmSeq by remember { mutableStateOf<Long?>(null) }
     var viewingPhoto by remember(roomId) { mutableStateOf<Pair<Long?, ChatPhotoSource>?>(null) }
-    var viewingSnapBytes by remember(roomId) { mutableStateOf<ByteArray?>(null) }
-    var downloadingPhoto by remember(roomId) { mutableStateOf(false) }
-    val openedSnapSeqs = remember(roomId) { mutableStateListOf<Long>() }
+    // Also keyed by the session, so nothing carries over to another account.
+    val viewOnce = viewModel(key = "view-once-$roomId-${System.identityHashCode(repo)}") { ViewOncePhotos(repo) }
+    /** What is being done with the open photo, while it takes. */
+    var photoTask by remember(roomId) { mutableStateOf<String?>(null) }
     var showGifPicker by remember(roomId) { mutableStateOf(false) }
+    var pickingReactionSeq by remember(roomId) { mutableStateOf<Long?>(null) }
+    var receiptsSeq by rememberSaveable(roomId) { mutableStateOf<Long?>(null) }
     var reportingSeq by remember(roomId) { mutableStateOf<Long?>(null) }
     var sendingReport by remember(roomId) { mutableStateOf(false) }
-    val receiptSentSeqs = remember(roomId) { mutableSetOf<Long>() }
     val settingsStore = remember(context) { (context.applicationContext as? dev.blahaj.apollo.ApolloApp)?.graph?.settings }
     val giphyApiKey by (settingsStore?.giphyApiKey?.collectAsStateWithLifecycle() ?: remember { mutableStateOf("") })
     var highlightSeq by remember { mutableStateOf<Long?>(null) }
@@ -760,29 +765,18 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
     PageBackHandler(enabled = selectedSeq != null) { selectedSeq = null }
     PageBackHandler(enabled = voice.recording.phase != RecordingPhase.Idle) { voice.recording.cancel() }
 
-    LaunchedEffect(messages, state?.receiptRoutes, state?.chatActivity?.receipts, currentMe.id) {
-        if (state?.receiptRoutes != true || state?.chatActivity?.receipts == false) return@LaunchedEffect
-        val incoming = messages.filter { it.sender != currentMe.id && it.seq > 0L && it.seq !in receiptSentSeqs }
-        if (incoming.isEmpty()) return@LaunchedEffect
-        val seqs = incoming.map { it.seq }
-        receiptSentSeqs.addAll(seqs)
-        repo.sendDeliveryReceipts(seqs)
-        repo.sendReadReceipts(roomId, seqs)
+    val unread = remember(messages, currentMe.id) {
+        messages.filter { it.needsRead == true && it.sender != currentMe.id }.mapTo(HashSet()) { it.seq }
     }
+    ReadReceipts(repo, roomId, listState, unread, enabled = sendsReceipts(state))
 
     val openPhoto: (Long?, ChatPhotoSource) -> Unit = { photoSeq, source ->
         viewingPhoto = photoSeq to source
     }
-    val openSnap: (Long) -> Unit = { snapSeq ->
-        scope.launch {
-            repo.openViewOncePhoto(snapSeq)
-                .onSuccess { photo ->
-                    if (snapSeq !in openedSnapSeqs) openedSnapSeqs.add(snapSeq)
-                    viewingSnapBytes = photo.data
-                }
-                .onFailure { err ->
-                    snackbar.show(err.userMessage())
-                }
+    LaunchedEffect(viewOnce.problem) {
+        viewOnce.problem?.let {
+            snackbar.show(it)
+            viewOnce.problemShown()
         }
     }
 
@@ -794,8 +788,9 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         LocalVoicePlayback provides playback,
         LocalOpenVideo provides openVideo,
         LocalOpenPhoto provides openPhoto,
-        LocalOpenSnap provides openSnap,
-        LocalOpenedSnapSeqs provides openedSnapSeqs.toSet(),
+        LocalOpenSnap provides viewOnce::open,
+        LocalOpenedSnapSeqs provides viewOnce.opened.toSet(),
+        LocalOpeningSnapSeq provides viewOnce.opening,
     ) {
         ChatContent(
             room = room,
@@ -862,6 +857,11 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
             onLongPressMessage = { message -> selectedSeq = message.seq },
             onDismissSelection = { selectedSeq = null },
             onReact = { messageSeq, emoji -> react(messageSeq, emoji) },
+            onMoreReactions = { messageSeq ->
+                selectedSeq = null
+                pickingReactionSeq = messageSeq
+            },
+            onShowReceipts = { message -> receiptsSeq = message.seq },
             onReply = { message ->
                 replyToSeq = message.seq
                 selectedSeq = null
@@ -928,6 +928,10 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
             onDismiss = { askLeave = false },
         )
     }
+    val receiptsOf = receiptsSeq?.let { shown -> messages.firstOrNull { it.seq == shown } }
+    if (receiptsOf != null) {
+        ReceiptDetailsSheet(receiptsOf, room, currentMe, state?.friends.orEmpty(), onDismiss = { receiptsSeq = null })
+    }
     val activePhoto = viewingPhoto
     if (activePhoto != null) {
         val (photoSeq, photoSource) = activePhoto
@@ -941,46 +945,46 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
         ChatPhotoViewerDialog(
             photoSource = photoSource,
             viewOnce = false,
-            downloading = downloadingPhoto,
+            busy = photoTask,
             onClose = { viewingPhoto = null },
             onDownload = {
-                downloadingPhoto = true
+                photoTask = "Saving photo…"
                 scope.launch {
                     val bytes = resolveBytes()
                     if (bytes == null) {
-                        downloadingPhoto = false
+                        photoTask = null
                         snackbar.show("Couldn't download photo.")
                     } else {
                         saveChatPhotoToGallery(context, bytes)
                             .onSuccess { snackbar.show("Saved to Pictures/Apollo") }
                             .onFailure { snackbar.show(it.userMessage()) }
-                        downloadingPhoto = false
+                        photoTask = null
                     }
                 }
             },
             onShare = {
-                downloadingPhoto = true
+                photoTask = "Getting the photo ready…"
                 scope.launch {
                     val bytes = resolveBytes()
                     if (bytes == null) {
-                        downloadingPhoto = false
+                        photoTask = null
                         snackbar.show("Couldn't share photo.")
                     } else {
                         shareChatPhoto(context, bytes, photoSeq)
                             .onFailure { snackbar.show(it.userMessage()) }
-                        downloadingPhoto = false
+                        photoTask = null
                     }
                 }
             },
         )
     }
 
-    val activeSnap = viewingSnapBytes
+    val activeSnap = viewOnce.photo
     if (activeSnap != null) {
         ChatPhotoViewerDialog(
             photoSource = ChatPhotoSource.Bytes(activeSnap),
             viewOnce = true,
-            onClose = { viewingSnapBytes = null },
+            onClose = viewOnce::close,
             onDownload = null,
             onShare = null,
         )
@@ -1004,6 +1008,16 @@ fun ChatScreen(roomId: String, seq: Long? = null) {
                 }
             },
             onDismiss = { showGifPicker = false },
+        )
+    }
+
+    pickingReactionSeq?.let { messageSeq ->
+        EmojiPickerSheet(
+            onPick = { emoji ->
+                pickingReactionSeq = null
+                react(messageSeq, emoji)
+            },
+            onDismiss = { pickingReactionSeq = null },
         )
     }
 
@@ -1094,6 +1108,8 @@ fun ChatContent(
     onLongPressMessage: (Message) -> Unit = {},
     onDismissSelection: () -> Unit = {},
     onReact: (Long, String) -> Unit = { _, _ -> },
+    onMoreReactions: (Long) -> Unit = {},
+    onShowReceipts: (Message) -> Unit = {},
     onReply: (Message) -> Unit = {},
     onCopy: (Message) -> Unit = {},
     onUnsendRequest: (Message) -> Unit = {},
@@ -1214,7 +1230,7 @@ fun ChatContent(
                             key = { index, item ->
                                 when (item) {
                                     is ChatItem.Separator -> "sep-${item.day}-${item.time}-$index"
-                                    is ChatItem.MessageItem -> "m-${item.message.seq}"
+                                    is ChatItem.MessageItem -> messageKey(item.message.seq)
                                     is ChatItem.PendingItem -> "p-${item.pending.clientId}"
                                 }
                             },
@@ -1259,16 +1275,31 @@ fun ChatContent(
                                         selected = ui.selectedSeq == message.seq,
                                         dimmed = ui.selectedSeq != null && ui.selectedSeq != message.seq,
                                         isLastOverall = revIndex == 0,
-                                        status = if (item.mine && revIndex == 0) BubbleStatus.Sent else null,
+                                        status = if (item.mine && revIndex == 0) {
+                                            val receipts = receiptSummary(message, room.members.map { it.id }, me.id)
+                                            BubbleStatus.Sent(
+                                                label = receipts.label(isGroup),
+                                                readers = if (isGroup) receipts.read.mapNotNull { resolveProfile(it, me, friends, room) } else emptyList(),
+                                                readBy = if (isGroup) receipts.read.size else 0,
+                                                onShowDetails = if (isGroup) ({ onShowReceipts(message) }) else null,
+                                            )
+                                        } else {
+                                            null
+                                        },
                                         gapBefore = gapBefore,
                                         onLongPress = { onLongPressMessage(message) },
                                         onTap = {
-                                            if (ui.selectedSeq != null) onDismissSelection() else if (card != null) onOpenCard(message)
+                                            when {
+                                                ui.selectedSeq != null -> onDismissSelection()
+                                                card != null -> onOpenCard(message)
+                                                item.mine && isGroup -> onShowReceipts(message)
+                                            }
                                         },
                                         onAnswerInvitation = { show -> onAnswerInvitation(message, show) },
                                         onQuoteClick = onQuoteClick,
                                         onReactionClick = { emoji -> onReact(message.seq, emoji) },
                                         onReact = { emoji -> onReact(message.seq, emoji) },
+                                        onMoreReactions = { onMoreReactions(message.seq) },
                                         onReply = { onReply(message) },
                                         onCopy = if (message.text.isNullOrBlank()) null else ({ onCopy(message) }),
                                         onUnsend = { onUnsendRequest(message) },
@@ -1741,6 +1772,7 @@ private data class BubbleSpec(
     val videoDuration: Double? = null,
     val snap: Boolean? = null,
     val expired: Boolean? = null,
+    val opened: Boolean = false,
     val blast: Boolean = false,
     val unsent: Boolean = false,
     val reply: MessageQuote? = null,
@@ -1766,6 +1798,7 @@ private fun bubbleSpecFor(message: Message, reactions: List<MessageReaction>, ph
     videoDuration = message.videoDuration,
     snap = message.snap,
     expired = message.expired,
+    opened = message.opened == true,
     blast = message.blast == true,
     unsent = message.unsent == true,
     reply = message.reply,
@@ -1794,7 +1827,8 @@ private fun pendingBubbleSpecFor(pending: PendingMessage): BubbleSpec = BubbleSp
 
 private sealed interface BubbleStatus {
     data object Sending : BubbleStatus
-    data object Sent : BubbleStatus
+    /** [readers] are those of the [readBy] people in a group whose profile is known. */
+    data class Sent(val label: String, val readers: List<UserProfile>, val readBy: Int, val onShowDetails: (() -> Unit)?) : BubbleStatus
     data class Failed(val message: String) : BubbleStatus
 }
 
@@ -1820,6 +1854,7 @@ private fun ChatMessageRow(
     onQuoteClick: (Long) -> Unit,
     onReactionClick: (String) -> Unit,
     onReact: (String) -> Unit,
+    onMoreReactions: () -> Unit,
     onReply: () -> Unit,
     onCopy: (() -> Unit)?,
     onUnsend: () -> Unit,
@@ -1864,6 +1899,7 @@ private fun ChatMessageRow(
         onQuoteClick = onQuoteClick,
         onReactionClick = onReactionClick,
         onReact = onReact,
+        onMoreReactions = onMoreReactions,
         onReply = onReply,
         onCopy = onCopy,
         onUnsend = onUnsend,
@@ -1916,6 +1952,7 @@ private fun ChatPendingRow(
         onQuoteClick = {},
         onReactionClick = {},
         onReact = {},
+        onMoreReactions = {},
         onReply = {},
         onCopy = null,
         onUnsend = {},
@@ -1947,6 +1984,7 @@ private fun ChatBubbleLayout(
     onQuoteClick: (Long) -> Unit,
     onReactionClick: (String) -> Unit,
     onReact: (String) -> Unit,
+    onMoreReactions: () -> Unit,
     onReply: () -> Unit,
     onCopy: (() -> Unit)?,
     onUnsend: () -> Unit,
@@ -1963,150 +2001,154 @@ private fun ChatBubbleLayout(
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "bubbleScale",
     )
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = gapBefore)
-            .graphicsLayer { alpha = if (dimmed) 0.4f else 1f },
-    ) {
-        val maxBubble = (maxWidth * 0.78f).coerceAtMost(MAX_BUBBLE_WIDTH)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
-            verticalAlignment = Alignment.Bottom,
+    // A message being sent has no number to answer yet.
+    SwipeToReply(mine = mine, onReply = onReply.takeIf { onLongPress != null && !selected && !dimmed }) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = gapBefore)
+                .graphicsLayer { alpha = if (dimmed) 0.4f else 1f },
         ) {
-            if (groupRoom && !mine) {
-                if (showAvatar && senderProfile != null) {
-                    Avatar(senderProfile.id, senderProfile.name, 28.dp, revision = senderProfile.revision)
-                } else {
-                    Spacer(Modifier.size(28.dp))
-                }
-                Spacer(Modifier.width(8.dp))
-            }
-            Column(
-                modifier = Modifier.widthIn(max = maxBubble),
-                horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+            val maxBubble = (maxWidth * 0.78f).coerceAtMost(MAX_BUBBLE_WIDTH)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+                verticalAlignment = Alignment.Bottom,
             ) {
-                if (selected) {
-                    ReactionPicker(onReact = onReact)
-                    Spacer(Modifier.height(8.dp))
+                if (groupRoom && !mine) {
+                    if (showAvatar && senderProfile != null) {
+                        Avatar(senderProfile.id, senderProfile.name, 28.dp, revision = senderProfile.revision)
+                    } else {
+                        Spacer(Modifier.size(28.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
                 }
-                if (groupRoom && showSender) {
-                    Text(
-                        text = senderName,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
-                    )
-                }
-                val container = when {
-                    highlighted -> scheme.secondaryContainer
-                    mine -> scheme.primaryContainer
-                    else -> scheme.surfaceContainerHigh
-                }
-                val contentColor = when {
-                    highlighted -> scheme.onSecondaryContainer
-                    mine -> scheme.onPrimaryContainer
-                    else -> scheme.onSurface
-                }
-                Box {
-                    Surface(
-                        shape = bubbleShape(position, mine),
-                        color = container,
-                        contentColor = contentColor,
-                        modifier = Modifier
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                            }
-                            .combinedClickable(
-                                enabled = onLongPress != null,
-                                onClickLabel = when {
-                                    spec.card != null && !spec.card.card.isGone -> "Open story"
-                                    onLongPress != null -> "Message actions"
-                                    else -> null
-                                },
-                                role = Role.Button,
-                                onLongClickLabel = if (onLongPress != null) "Open message actions" else null,
-                                onLongClick = onLongPress?.let {
-                                    {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        it()
-                                    }
-                                },
-                                onClick = onTap,
-                            )
-                            .semantics {
-                                contentDescription = bubbleDescription(senderName, position, spec, mine)
-                                if (onLongPress != null) {
-                                    customActions = buildList {
-                                        add(
-                                            CustomAccessibilityAction("React") {
-                                                onLongPress()
-                                                true
-                                            },
-                                        )
-                                        add(CustomAccessibilityAction("Reply") { onReply(); true })
-                                        if (onCopy != null) add(CustomAccessibilityAction("Copy") { onCopy(); true })
-                                        if (onEdit != null) add(CustomAccessibilityAction("Edit") { onEdit(); true })
-                                        if (mine) add(CustomAccessibilityAction("Unsend") { onUnsend(); true })
-                                    }
-                                }
-                            },
-                    ) {
-                        BubbleContent(
-                            spec = spec,
-                            mine = mine,
-                            highlighted = highlighted,
-                            container = container,
-                            onLongPress = onLongPress,
-                            onQuoteClick = onQuoteClick,
-                            onAnswerInvitation = onAnswerInvitation,
+                Column(
+                    modifier = Modifier.widthIn(max = maxBubble),
+                    horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+                ) {
+                    if (selected) {
+                        ReactionPicker(onReact = onReact, onMore = onMoreReactions)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    if (groupRoom && showSender) {
+                        Text(
+                            text = senderName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
                         )
                     }
-                    if (spec.reactions.isNotEmpty()) {
-                        Row(
+                    val container = when {
+                        highlighted -> scheme.secondaryContainer
+                        mine -> scheme.primaryContainer
+                        else -> scheme.surfaceContainerHigh
+                    }
+                    val contentColor = when {
+                        highlighted -> scheme.onSecondaryContainer
+                        mine -> scheme.onPrimaryContainer
+                        else -> scheme.onSurface
+                    }
+                    Box {
+                        Surface(
+                            shape = bubbleShape(position, mine),
+                            color = container,
+                            contentColor = contentColor,
                             modifier = Modifier
-                                .align(if (mine) Alignment.BottomStart else Alignment.BottomEnd)
-                                .offset(y = 10.dp)
-                                .padding(horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            spec.reactions.forEach { reaction ->
-                                ReactionChip(
-                                    reaction = reaction,
-                                    onClick = { onReactionClick(reaction.emoji) },
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                }
+                                .combinedClickable(
+                                    enabled = onLongPress != null,
+                                    onClickLabel = when {
+                                        spec.card != null && !spec.card.card.isGone -> "Open story"
+                                        mine && groupRoom && !selected && onLongPress != null -> "See who read it"
+                                        onLongPress != null -> "Message actions"
+                                        else -> null
+                                    },
+                                    role = Role.Button,
+                                    onLongClickLabel = if (onLongPress != null) "Open message actions" else null,
+                                    onLongClick = onLongPress?.let {
+                                        {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            it()
+                                        }
+                                    },
+                                    onClick = onTap,
                                 )
+                                .semantics {
+                                    contentDescription = bubbleDescription(senderName, position, spec, mine)
+                                    if (onLongPress != null) {
+                                        customActions = buildList {
+                                            add(
+                                                CustomAccessibilityAction("React") {
+                                                    onLongPress()
+                                                    true
+                                                },
+                                            )
+                                            add(CustomAccessibilityAction("Reply") { onReply(); true })
+                                            if (onCopy != null) add(CustomAccessibilityAction("Copy") { onCopy(); true })
+                                            if (onEdit != null) add(CustomAccessibilityAction("Edit") { onEdit(); true })
+                                            if (mine) add(CustomAccessibilityAction("Unsend") { onUnsend(); true })
+                                        }
+                                    }
+                                },
+                        ) {
+                            BubbleContent(
+                                spec = spec,
+                                mine = mine,
+                                highlighted = highlighted,
+                                container = container,
+                                onLongPress = onLongPress,
+                                onQuoteClick = onQuoteClick,
+                                onAnswerInvitation = onAnswerInvitation,
+                            )
+                        }
+                        if (spec.reactions.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .align(if (mine) Alignment.BottomStart else Alignment.BottomEnd)
+                                    .offset(y = 10.dp)
+                                    .padding(horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                spec.reactions.forEach { reaction ->
+                                    ReactionChip(
+                                        reaction = reaction,
+                                        onClick = { onReactionClick(reaction.emoji) },
+                                    )
+                                }
                             }
                         }
                     }
+                    if (spec.reactions.isNotEmpty()) {
+                        Spacer(Modifier.height(14.dp))
+                    }
+                    if (selected) {
+                        Spacer(Modifier.height(8.dp))
+                        MessageActionMenu(
+                            mine = mine,
+                            onReply = onReply,
+                            onCopy = onCopy,
+                            onUnsend = onUnsend,
+                            onEdit = onEdit,
+                            onReport = onReport,
+                        )
+                    } else if (status != null) {
+                        BubbleStatusRow(status = status, mine = mine, onRetry = onRetry, onDelete = onDelete)
+                    }
                 }
-                if (spec.reactions.isNotEmpty()) {
-                    Spacer(Modifier.height(14.dp))
-                }
-                if (selected) {
-                    Spacer(Modifier.height(8.dp))
-                    MessageActionMenu(
-                        mine = mine,
-                        onReply = onReply,
-                        onCopy = onCopy,
-                        onUnsend = onUnsend,
-                        onEdit = onEdit,
-                        onReport = onReport,
-                    )
-                } else if (status != null) {
-                    BubbleStatusRow(status = status, mine = mine, onRetry = onRetry, onDelete = onDelete)
-                }
-            }
-            if (groupRoom && mine) {
-                Spacer(Modifier.width(8.dp))
-                if (showAvatar && senderProfile != null) {
-                    Avatar(senderProfile.id, senderProfile.name, 28.dp, revision = senderProfile.revision)
-                } else {
-                    Spacer(Modifier.size(28.dp))
+                if (groupRoom && mine) {
+                    Spacer(Modifier.width(8.dp))
+                    if (showAvatar && senderProfile != null) {
+                        Avatar(senderProfile.id, senderProfile.name, 28.dp, revision = senderProfile.revision)
+                    } else {
+                        Spacer(Modifier.size(28.dp))
+                    }
                 }
             }
         }
@@ -2228,12 +2270,20 @@ private fun BubbleContent(
         } else if (mediaKind == MediaKind.Photo && spec.snap == true) {
             val openedSeqs = LocalOpenedSnapSeqs.current
             val openSnapAction = LocalOpenSnap.current
-            val isOpened = spec.expired == true || (spec.photoSeq != null && spec.photoSeq in openedSeqs)
-            val canOpen = !mine && !isOpened && spec.photoSeq != null
+            val isOpened = spec.opened || spec.expired == true || (spec.photoSeq != null && spec.photoSeq in openedSeqs)
+            val snackbar = LocalSnackbar.current
+            val whyNot = when {
+                mine -> "Only the people you sent it to can open it."
+                spec.expired == true -> "This photo has expired."
+                isOpened -> "This photo was already opened."
+                else -> null
+            }
             ViewOnceTile(
                 opened = isOpened,
                 mine = mine,
-                onClick = if (canOpen) ({ openSnapAction(spec.photoSeq!!) }) else null,
+                opening = spec.photoSeq != null && spec.photoSeq == LocalOpeningSnapSeq.current,
+                onLongPress = onLongPress,
+                onClick = spec.photoSeq?.let { seq -> { if (whyNot != null) snackbar.show(whyNot) else openSnapAction(seq) } },
             )
             if (!spec.text.isNullOrBlank()) Spacer(Modifier.height(6.dp))
         } else if (mediaKind == MediaKind.Gif && spec.gifId != null) {
@@ -2354,14 +2404,33 @@ private fun VideoTile(spec: BubbleSpec, onLongPress: (() -> Unit)?) {
 private fun ViewOnceTile(
     opened: Boolean,
     mine: Boolean,
+    opening: Boolean,
+    onLongPress: (() -> Unit)?,
     onClick: (() -> Unit)?,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(16.dp))
             .background(scheme.surfaceContainerHighest)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier.combinedClickable(
+                        role = Role.Button,
+                        onLongClickLabel = "Open message actions",
+                        onLongClick = onLongPress?.let {
+                            {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                it()
+                            }
+                        },
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2381,6 +2450,7 @@ private fun ViewOnceTile(
             Text(
                 text = when {
                     opened -> "Opened"
+                    opening -> "Opening…"
                     mine -> "Sent · View once"
                     else -> "Tap to view once"
                 },
@@ -2566,10 +2636,11 @@ private fun ReactionChip(
 }
 
 @Composable
-private fun ReactionPicker(onReact: (String) -> Unit) {
+private fun ReactionPicker(onReact: (String) -> Unit, onMore: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
+            .widthIn(max = 344.dp)
             .height(56.dp)
             .clip(CircleShape)
             .background(scheme.surfaceContainerHighest)
@@ -2578,8 +2649,10 @@ private fun ReactionPicker(onReact: (String) -> Unit) {
     ) {
         listOf("👍", "❤️", "😂", "😮", "😢", "🔥").forEach { emoji ->
             Box(
+                // Shares the width, so the last button isn't cut off on narrow phones.
                 modifier = Modifier
-                    .size(48.dp)
+                    .weight(1f)
+                    .height(48.dp)
                     .clip(CircleShape)
                     .clickable(role = Role.Button) { onReact(emoji) }
                     .semantics { contentDescription = "React with $emoji" },
@@ -2591,6 +2664,21 @@ private fun ReactionPicker(onReact: (String) -> Unit) {
                     modifier = Modifier.clearAndSetSemantics {},
                 )
             }
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onMore),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_add_reaction),
+                contentDescription = "More reactions",
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp),
+            )
         }
     }
 }
@@ -2693,11 +2781,23 @@ private fun BubbleStatusRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
                 )
-                BubbleStatus.Sent -> Text(
-                    text = "Sent",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = scheme.onSurfaceVariant,
-                )
+                is BubbleStatus.Sent -> Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .then(
+                            status.onShowDetails?.let { Modifier.clickable(onClickLabel = "See who read it", role = Role.Button, onClick = it) } ?: Modifier,
+                        )
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (status.readers.isNotEmpty()) ReaderFaces(status.readers, status.readBy)
+                    Text(
+                        text = status.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
                 is BubbleStatus.Failed -> {
                     Icon(
                         painter = painterResource(R.drawable.ic_error),

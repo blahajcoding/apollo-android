@@ -1,6 +1,7 @@
 package dev.blahaj.apollo.data
 
 import dev.blahaj.apollo.client.AppState
+import dev.blahaj.apollo.client.ChatActivity
 import dev.blahaj.apollo.client.ApolloTime
 import dev.blahaj.apollo.client.Message
 import dev.blahaj.apollo.client.PersonRef
@@ -15,6 +16,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -109,6 +112,77 @@ class LiveApolloRepositoryTest {
         assertEquals("three", messages[2].text)
         assertEquals("four", messages[3].text)
         assertEquals(1, server.count { it.path == "/rooms/room-1/history" })
+    }
+
+    @Test
+    fun openingAViewOncePhotoMarksItOpened() = runTest {
+        val server = FakeServer()
+        val snap = message(7, "").copy(text = null, snap = true)
+        val state = baseState.copy(rooms = baseState.rooms.map { it.copy(messages = listOf(snap)) })
+        val normal = stateHandler(server, state)
+        server.handler = { rec ->
+            if (rec.path == "/messages/7/open") {
+                server.ok(rec, "").newBuilder().body(byteArrayOf(1, 2).toResponseBody("image/jpeg".toMediaType())).build()
+            } else {
+                normal(rec)
+            }
+        }
+        val repo = LiveApolloRepository(testClient(server), backgroundScope, autoStart = false)
+        repo.refresh()
+        assertEquals(2, repo.openViewOncePhoto(7).getOrThrow().data.size)
+        assertEquals(true, repo.state.value!!.rooms.single().messages.single().opened)
+    }
+
+    @Test
+    fun newMessagesAreConfirmedAsArrivedWithTheSync() = runTest {
+        val server = FakeServer()
+        val messages = listOf(
+            message(1, "new").copy(needsDelivery = true),
+            message(2, "known"),
+            message(3, "mine").copy(sender = me.id, needsDelivery = true),
+        )
+        var state = baseState.copy(receiptRoutes = true, rooms = baseState.rooms.map { it.copy(messages = messages) })
+        var status = 503
+        server.handler = { rec ->
+            if (rec.path == "/chat/delivery") server.ok(rec, """{"ok":true}""", code = status) else stateHandler(server, state)(rec)
+        }
+        fun sent() = server.records.filter { it.path == "/chat/delivery" }.map { it.body }
+        val repo = LiveApolloRepository(testClient(server), backgroundScope, autoStart = false)
+
+        state = state.copy(chatActivity = ChatActivity(receipts = false))
+        repo.refresh()
+        pump()
+        assertEquals(emptyList<String>(), sent())
+
+        state = state.copy(chatActivity = ChatActivity(receipts = true))
+        repo.refresh()
+        awaitCondition { sent().size == 1 }
+        pump()
+        status = 200
+        repo.refresh()
+        awaitCondition { sent().size == 2 }
+        pump()
+        repo.refresh()
+        pump()
+        assertEquals(List(2) { """{"messages":[1]}""" }, sent())
+    }
+
+    @Test
+    fun aReceiptIsSentAgainOnlyIfItFailed() = runTest {
+        val server = FakeServer()
+        val repo = LiveApolloRepository(testClient(server), backgroundScope, autoStart = false)
+        server.handler = { rec -> server.ok(rec, "{}", code = 503) }
+        assertTrue(repo.sendReadReceipts("room-1", listOf(1, 2)).isFailure)
+        server.handler = { rec -> server.ok(rec, """{"ok":true}""") }
+        assertTrue(repo.sendReadReceipts("room-1", listOf(1, 2)).isSuccess)
+        assertTrue(repo.sendReadReceipts("room-1", listOf(1, 2)).isSuccess)
+        assertTrue(repo.sendReadReceipts("room-1", listOf(1, 2, 3)).isSuccess)
+        // Arriving and being read are told apart.
+        assertTrue(repo.sendDeliveryReceipts(listOf(1)).isSuccess)
+        assertEquals(
+            listOf("""{"messages":[1,2]}""", """{"messages":[1,2]}""", """{"messages":[3]}""", """{"messages":[1]}"""),
+            server.records.map { it.body },
+        )
     }
 
     @Test

@@ -132,7 +132,7 @@ fun AppRoot(
     }
     val accent = runCatching { ApolloAccent.valueOf(settings.accent) }.getOrDefault(ApolloAccent.Dynamic)
     CompositionLocalProvider(LocalSettingsStore provides graph.settings, LocalAppLayout provides layout) {
-        ApolloTheme(accent = accent, dark = dark) {
+        ApolloTheme(accent = accent, dark = dark, textSize = settings.textSize) {
             val repo by graph.repo.collectAsState()
             val expired by graph.sessionExpired.collectAsState()
             val authActions = remember(graph) {

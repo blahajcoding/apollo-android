@@ -2,6 +2,21 @@
 
 The section of a version becomes its release notes, which the app shows before updating.
 
+## 0.3.0
+
+- Add someone else's story to your own, with a caption if you like, and open the original from a story that was added
+- Choose the background of a text story: eight colours, plus New Year fireworks until 10 January
+- Text on a story is easier to pinch and turn, even when it's small, and snaps into place when it's straight
+- React to messages with any emoji
+- Swipe a message to reply: other people's to the right, your own to the left
+- See when your messages were delivered and read, and who read them in a group
+- Make text bigger or smaller with a slider under Settings, Customize
+- Group pictures show up to four people, or three and a count
+- Saving a photo from a chat now shows its progress and tells you when it's done
+- View-once photos open again, survive turning the phone, and can't be captured in screenshots
+- GIFs in chats now move
+- Photos and GIFs can be sent without a caption again
+
 ## 0.2.3
 
 - Apollo now fits tablets and foldables: tabs move to the side, and chats open next to the list when there's room

@@ -1,5 +1,6 @@
 package dev.blahaj.apollo.ui.compose_story
 
+import dev.blahaj.apollo.ui.theme.textScale
 import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -136,7 +137,6 @@ import dev.blahaj.apollo.ui.nav.Route
 import dev.blahaj.apollo.ui.nav.Tab
 import dev.blahaj.apollo.ui.theme.LayoutBackgrounds
 import dev.blahaj.apollo.ui.theme.MediaColors
-import dev.blahaj.apollo.ui.theme.emberBrush
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -189,6 +189,7 @@ class EditorCallbacks(
     val onDeleteSelected: () -> Unit = {},
     val onPollAspect: (Double) -> Unit = {},
     val onTrim: () -> Unit = {},
+    val onBackground: (StoryBackground) -> Unit = {},
     val onMute: () -> Unit = {},
 )
 
@@ -481,6 +482,9 @@ fun PhotoEditorScreen(draftId: String) {
                 onTrim = {
                     selectedId = null
                     trim = loaded.video?.let { it.startMs to it.endMs }
+                },
+                onBackground = { chosen ->
+                    if (chosen.name != loaded.background) updateDraft(true) { it.copy(background = chosen.name) }
                 },
                 onMute = {
                     updateDraft(true) { it.copy(video = it.video?.copy(muted = !it.video.muted)) }
@@ -908,7 +912,7 @@ fun PhotoEditorContent(
                 else -> Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .drawBehind { drawRect(brush = emberBrush(size.width, size.height)) },
+                        .drawBehind { drawStoryBackground(StoryBackground.named(draft.background)) },
                 )
             }
 
@@ -1131,6 +1135,12 @@ fun PhotoEditorContent(
                         }
                         PillAction(R.drawable.ic_delete, "Delete layer", callbacks.onDeleteSelected)
                     }
+                } else if (draft.showsBackground && state.postError == null && !state.posting && !state.posted) {
+                    StoryBackgroundStrip(
+                        selected = StoryBackground.named(draft.background),
+                        onSelect = callbacks.onBackground,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    )
                 }
                 state.postError?.let { message ->
                     SwipeAway(onDismiss = callbacks.onDismissError) {
@@ -1324,7 +1334,7 @@ private fun AudienceChoice(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (LocalDensity.current.fontScale < 1.5f) {
+        if (textScale() < 1.5f) {
             Icon(painterResource(if (selected) selectedIcon else icon), contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
         }
@@ -1447,7 +1457,7 @@ private fun EditorLayerItem(
 ) {
     val density = LocalDensity.current
     val gestureModifier = Modifier
-        .placeCenter(layer.x.toFloat() * canvasPxW, layer.y.toFloat() * canvasPxH, mayOutgrowParent = layer.kind == LAYER_TEXT)
+        .placeCenter(layer.x.toFloat() * canvasPxW, layer.y.toFloat() * canvasPxH, mayOutgrowParent = true)
         .graphicsLayer {
             rotationZ = layer.rotation.toFloat()
             scaleX = layer.scale.toFloat()
@@ -1467,8 +1477,9 @@ private fun EditorLayerItem(
             onMove = { callbacks.onTransformLayer(layer.id, it.x, it.y, it.scale, it.rotation) },
             onMoveEnd = { callbacks.onTransformEnd(layer.id, it) },
             onGuides = onGuides,
-                onToolbarProximity = onToolbarProximity,
+            onToolbarProximity = onToolbarProximity,
         )
+        .touchMargin(layer.scale, selected)
         .then(
             if (selected) {
                 Modifier.drawWithContent {
@@ -1556,18 +1567,12 @@ private fun EditorPollItem(
     val currentCallbacks = rememberUpdatedState(callbacks)
     val cardWidth = canvasW * POLL_WIDTH_FRACTION
     val gestureModifier = Modifier
-        .placeCenter(poll.x.toFloat() * canvasPxW, poll.y.toFloat() * canvasPxH)
-        .width(cardWidth)
+        .placeCenter(poll.x.toFloat() * canvasPxW, poll.y.toFloat() * canvasPxH, mayOutgrowParent = true)
         .graphicsLayer {
             rotationZ = poll.rotation.toFloat()
             scaleX = poll.scale.toFloat()
             scaleY = poll.scale.toFloat()
             transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
-        }
-        .onGloballyPositioned { coords ->
-            if (coords.size.width > 0) {
-                currentCallbacks.value.onPollAspect(coords.size.height.toDouble() / coords.size.width)
-            }
         }
         .stickerGestures(
             key = POLL_SELECTION_ID,
@@ -1582,8 +1587,15 @@ private fun EditorPollItem(
             onMove = { callbacks.onTransformPoll(it.x, it.y, it.scale, it.rotation) },
             onMoveEnd = { callbacks.onTransformEnd(POLL_SELECTION_ID, it) },
             onGuides = onGuides,
-                onToolbarProximity = onToolbarProximity,
+            onToolbarProximity = onToolbarProximity,
         )
+        .touchMargin(poll.scale, selected)
+        .width(cardWidth)
+        .onGloballyPositioned { coords ->
+            if (coords.size.width > 0) {
+                currentCallbacks.value.onPollAspect(coords.size.height.toDouble() / coords.size.width)
+            }
+        }
         .then(
             if (selected) {
                 Modifier.drawWithContent {

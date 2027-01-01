@@ -74,7 +74,7 @@ class StoryDraftTest {
 
         val pollOnly = StoryDraft(id = "d2", poll = poll)
         val pollPlan = bakePlan(pollOnly)
-        assertTrue(pollPlan.background is BakeBackground.Ember)
+        assertTrue(pollPlan.background is BakeBackground.Plain)
         assertTrue(pollPlan.items.isEmpty())
         assertFalse(pollPlan.items.any { it is BakeItem.TextItem && it.text.contains("Coffee") })
 

@@ -7,7 +7,7 @@ plugins {
     alias(libs.plugins.roborazzi)
 }
 // Raising this on main publishes a release. Each part stays below 100.
-val appVersion = "0.2.3"
+val appVersion = "0.3.0"
 
 // The release key lives outside the project. Without it, release builds come out unsigned.
 val signing = Properties().apply {
@@ -88,6 +88,8 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+    implementation(libs.coil.gif)
+    implementation(libs.emoji.picker)
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(platform(libs.compose.bom))

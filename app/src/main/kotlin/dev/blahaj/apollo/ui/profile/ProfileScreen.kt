@@ -1,5 +1,6 @@
 package dev.blahaj.apollo.ui.profile
 
+import dev.blahaj.apollo.ui.theme.textScale
 import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
@@ -705,7 +706,7 @@ private fun ProfileHeader(
     onBlock: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val fontScale = LocalDensity.current.fontScale
+    val fontScale = textScale()
     val density = LocalDensity.current
     var contentHeightPx by remember { mutableStateOf(0) }
     val contentHeight = with(density) { contentHeightPx.toDp() }

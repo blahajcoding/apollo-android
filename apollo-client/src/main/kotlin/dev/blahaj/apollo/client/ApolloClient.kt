@@ -299,7 +299,8 @@ class ApolloClient(
             put("clientID", clientId)
             put("autoRead", note == null)
             put("requestReceipts", true)
-            text?.let { put("text", it) }
+            // Required even when there are no words: without it Apollo answers "Check text.".
+            put("text", text.orEmpty())
             if (hasPhoto) put("photo", Base64.getEncoder().encodeToString(photoJpeg))
             if (hasSnap) put("snap", Base64.getEncoder().encodeToString(snapJpeg))
             gifId?.let { put("gifID", it) }
@@ -531,15 +532,42 @@ class ApolloClient(
             options.musicVolume?.let { put("musicVolume", it) }
             options.originalVolume?.let { put("originalVolume", it) }
         }
-        val res = transport.requestJson("POST", "/stories", body = body, videoUpload = options.video != null)
+        return postStory("/stories", body, videoUpload = options.video != null)
+    }
+
+    /**
+     * Adds someone else's story to mine. It ends when the original does.
+     * Send the same [clientID] again when trying again, so that it is posted only once.
+     */
+    suspend fun reshareStory(
+        originalId: String,
+        isPublic: Boolean,
+        text: String = "",
+        clientID: String = UUID.randomUUID().toString(),
+    ): CreateStoryResponse {
+        requireValidStoryId(originalId, "reshareStory")
+        return postStory(
+            "/story-reshares",
+            buildJsonObject {
+                put("original", originalId.lowercase())
+                // Required even when there are no words, as for any story.
+                put("text", text)
+                put("public", isPublic)
+                put("clientID", clientID.lowercase())
+            },
+        )
+    }
+
+    private suspend fun postStory(path: String, body: JsonObject, videoUpload: Boolean = false): CreateStoryResponse {
+        val res = transport.requestJson("POST", path, body = body, videoUpload = videoUpload)
         val obj = parseElement(res.body) as? JsonObject
-            ?: throw IllegalStateException("POST /stories did not return a story id.")
+            ?: throw IllegalStateException("POST $path did not return a story id.")
         val id = (obj["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        if (id == null) throw IllegalStateException("POST /stories did not return a story id.")
+        if (id == null) throw IllegalStateException("POST $path did not return a story id.")
         return try {
             decodeTolerant(CreateStoryResponse.serializer(), obj)
         } catch (e: Exception) {
-            throw IllegalStateException("POST /stories did not return a story id.", e)
+            throw IllegalStateException("POST $path did not return a story id.", e)
         }
     }
 
@@ -1171,6 +1199,12 @@ class ApolloClient(
         return MessagePhoto(res.data, contentType)
     }
 
+    private fun photoInJson(data: ByteArray): ByteArray? = runCatching {
+        val fields = (parseElement(data.toString(Charsets.UTF_8)) as? JsonObject)?.values.orEmpty()
+        val longest = fields.filterIsInstance<JsonPrimitive>().filter { it.isString }.maxByOrNull { it.content.length }
+        longest?.let { Base64.getMimeDecoder().decode(it.content.substringAfter("base64,")) }
+    }.getOrNull()?.takeIf { it.size > 100 }
+
     /** POST /messages/{seq}/open — one-time download of a view-once photo with Cache-Control: no-store. */
     suspend fun openViewOncePhoto(seq: Long): MessagePhoto {
         if (seq <= 0L) throw IllegalArgumentException("messageSeq must be a positive integer.")
@@ -1178,6 +1212,10 @@ class ApolloClient(
         val res = transport.requestBinaryPost(path, headers = mapOf("Cache-Control" to "no-store"))
         if (res.data.isEmpty()) throw IllegalStateException("POST $path returned an empty image.")
         val contentType = res.contentType.substringBefore(';').trim().lowercase().ifEmpty { "image/jpeg" }
+        if (res.data[0] == '{'.code.toByte()) {
+            // Not known to happen, but the photo is given out once, so one that comes as base64 must not be lost.
+            photoInJson(res.data)?.let { return MessagePhoto(it, "image/jpeg") }
+        }
         if (!contentType.startsWith("image/") && contentType != "application/octet-stream") {
             throw IllegalStateException("POST $path did not return an image (content type: $contentType).")
         }

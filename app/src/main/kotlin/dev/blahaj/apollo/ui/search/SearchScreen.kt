@@ -1,5 +1,6 @@
 package dev.blahaj.apollo.ui.search
 
+import dev.blahaj.apollo.ui.theme.textScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.AnimatedContent
@@ -74,7 +75,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.SubcomposeLayout
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -632,7 +632,7 @@ fun RequestRow(
     onProfile: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
-    val fontScale = LocalDensity.current.fontScale
+    val fontScale = textScale()
     val measurer = rememberTextMeasurer()
     val nameStyle = MaterialTheme.typography.titleMedium
     val handleStyle = MaterialTheme.typography.bodyMedium

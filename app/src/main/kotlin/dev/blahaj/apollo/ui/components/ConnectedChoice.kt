@@ -1,5 +1,6 @@
 package dev.blahaj.apollo.ui.components
 
+import dev.blahaj.apollo.ui.theme.textScale
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,7 +27,6 @@ import androidx.compose.material3.ToggleButtonSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -48,7 +48,7 @@ fun ConnectedChoice(
     modifier: Modifier = Modifier,
 ) {
     if (options.isEmpty()) return
-    val fontScale = LocalDensity.current.fontScale
+    val fontScale = textScale()
     if (fontScale >= 2f && options.size > 2) {
         val scheme = MaterialTheme.colorScheme
         Column(

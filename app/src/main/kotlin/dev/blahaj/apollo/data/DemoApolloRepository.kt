@@ -486,6 +486,34 @@ class DemoApolloRepository(
         )
     }
 
+    override suspend fun reshareStory(story: Story, text: String, clientID: String): Result<CreateStoryResponse> = resultOf {
+        val me = requireMe()
+        if (story.author == me.id || _state.value?.stories.orEmpty().any { it.author == me.id && it.original?.id == story.id }) {
+            throw IllegalArgumentException("This story is unavailable or already on your story.")
+        }
+        val now = clock()
+        val author = story.authorProfile ?: _state.value?.friends?.firstOrNull { it.id == story.author }
+        val hasMedia = story.image != null || story.video
+        val mine = Story(
+            id = "story-${idCounter++}",
+            author = me.id,
+            text = story.text,
+            caption = text.ifBlank { null },
+            score = 0,
+            vote = 0,
+            image = story.image,
+            video = story.video,
+            public = story.public,
+            created = ApolloTime(now),
+            viewCount = 0,
+            resharedFrom = author,
+            mediaId = if (hasMedia) story.mediaId ?: story.id else null,
+            original = story.copy(authorProfile = author),
+        )
+        updateState { st -> st.copy(stories = listOf(mine) + st.stories) }
+        CreateStoryResponse(id = mine.id, created = ApolloTime(now), isPublic = mine.public)
+    }
+
     override suspend fun deleteStory(storyId: String): Result<Unit> = resultOf {
         val me = requireMe()
         val story = _state.value?.stories?.firstOrNull { it.id == storyId }

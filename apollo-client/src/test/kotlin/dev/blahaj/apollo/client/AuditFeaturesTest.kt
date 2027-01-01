@@ -209,6 +209,7 @@ class AuditFeaturesTest {
         val snapBody = snapReq.jsonObject()
         assertEquals("CQgH", snapBody.stringField("snap"))
         assertNull(snapBody["photo"])
+        assertEquals("", snapBody.stringField("text"))
 
         // GIF + replyTo + mentions
         server.enqueue(jsonResponse("""{"seq":202}"""))
@@ -227,6 +228,13 @@ class AuditFeaturesTest {
         assertNull(gifBody["reply"])
         val mentions = gifBody["mentions"] as JsonArray
         assertEquals(1, mentions.size)
+    }
+
+    @Test
+    fun aViewOncePhotoInsideJsonIsNotLost() = runBlocking {
+        val wrapped = ByteArray(300) { it.toByte() }
+        server.enqueue(jsonResponse("""{"ok":true,"id":"m1","photo":"${java.util.Base64.getEncoder().encodeToString(wrapped)}"}"""))
+        assertArrayEquals(wrapped, client().openViewOncePhoto(3326L).data)
     }
 
     @Test
@@ -264,6 +272,9 @@ class AuditFeaturesTest {
         assertEquals("POST", rOpen.method)
         assertEquals("/messages/3325/open", rOpen.target)
         assertEquals("no-store", rOpen.headers["Cache-Control"])
+        assertEquals("application/json", rOpen.headers["Accept"])
+        assertEquals("application/json", rOpen.headers["Content-Type"])
+        assertEquals(0, rOpen.jsonObject().size)
 
         client.sendDeliveryReceipts(listOf(10L, 11L))
         val rDel = server.takeRequest()

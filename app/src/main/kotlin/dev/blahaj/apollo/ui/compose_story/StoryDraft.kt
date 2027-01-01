@@ -72,6 +72,8 @@ data class StoryDraft(
     val id: String,
     val clientId: String = id,
     val backgroundImagePath: String? = null,
+    /** The name of a [StoryBackground], for a story without a photo. */
+    val background: String = StoryBackground.Ember.name,
     val video: DraftVideo? = null,
     val backgroundExifRotation: Int = 0,
     val backgroundMirrored: Boolean = false,
@@ -122,9 +124,11 @@ object StoryDraftFactory {
     )
 }
 
-/** True when the text is plain Classic/white/centred with no other layers, so `text` alone is sent. */
+/** True when the text is plain Classic/white/centred on Ember with no other layers, so `text` alone is sent. */
 fun shouldSendTextOnly(draft: StoryDraft): Boolean {
-    if (draft.backgroundImagePath != null || draft.layout != null) return false
+    if (!draft.showsBackground) return false
+    // Apollo draws the text on Ember itself; any other background has to be in the picture.
+    if (StoryBackground.named(draft.background) != StoryBackground.Ember) return false
     val layer = draft.layers.singleOrNull() ?: return false
     if (layer.kind != LAYER_TEXT) return false
     if (layer.font != 0 || layer.ink != 0 || layer.align != 1 || layer.backdrop != BACKDROP_NONE) return false
@@ -194,7 +198,7 @@ fun layerTextSizePx(canvasWidth: Float, scale: Double, font: Int): Float {
 // ---------------------------------------------------------------- bake plan (pure, testable)
 
 sealed interface BakeBackground {
-    data object Ember : BakeBackground
+    data class Plain(val background: StoryBackground) : BakeBackground
     data class Image(
         val path: String,
         val exifRotation: Int,
@@ -246,7 +250,7 @@ fun bakePlan(draft: StoryDraft): BakePlan {
             offsetX = draft.backgroundOffsetX,
             offsetY = draft.backgroundOffsetY,
         )
-        else -> BakeBackground.Ember
+        else -> BakeBackground.Plain(StoryBackground.named(draft.background))
     }
     val items = draft.layers.mapNotNull { layer ->
         when (layer.kind) {

@@ -3,7 +3,12 @@ package dev.blahaj.apollo.data
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import coil3.SingletonImageLoader
+import coil3.decode.DataSource
+import coil3.decode.ImageSource
+import coil3.fetch.SourceFetchResult
+import coil3.gif.AnimatedImageDecoder
 import coil3.request.ImageRequest
+import coil3.request.Options
 import dev.blahaj.apollo.ApolloApp
 import dev.blahaj.apollo.client.AppState
 import dev.blahaj.apollo.client.DEFAULT_APOLLO_BASE_URL
@@ -14,6 +19,8 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okio.Buffer
+import okio.FileSystem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -54,6 +61,19 @@ class AppGraphTest {
         assertEquals("Bearer token-a", server.records.first { it.path.endsWith("/avatar/u-1") }.header("Authorization"))
         assertNull(server.records.first { it.host == "images.example.com" }.header("Authorization"))
         graph.signOut()
+    }
+
+    @Test
+    fun gifsAreDecodedAsAnimations() = runBlocking {
+        server.handler = { server.normal(it) }
+        val graph = AppGraph(context, session, server)
+        val gif = SourceFetchResult(
+            ImageSource(Buffer().writeUtf8("GIF89a"), FileSystem.SYSTEM),
+            "image/gif",
+            DataSource.NETWORK,
+        )
+        val decoder = graph.imageLoader.components.newDecoder(gif, Options(context), graph.imageLoader)?.first
+        assertTrue("$decoder", decoder is AnimatedImageDecoder)
     }
 
     @Test

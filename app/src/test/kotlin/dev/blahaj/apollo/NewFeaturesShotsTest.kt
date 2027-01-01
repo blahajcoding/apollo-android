@@ -9,34 +9,43 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.blahaj.apollo.client.ApolloTime
+import dev.blahaj.apollo.client.AppState
 import dev.blahaj.apollo.client.BlastStatus
 import dev.blahaj.apollo.client.MeetupEvent
+import dev.blahaj.apollo.client.ProfileDetailResponse
+import dev.blahaj.apollo.client.Story
 import dev.blahaj.apollo.client.UserProfile
-import androidx.compose.runtime.CompositionLocalProvider
 import dev.blahaj.apollo.data.DemoApolloRepository
+import dev.blahaj.apollo.ui.AppSnackbar
 import dev.blahaj.apollo.ui.LocalRepo
+import dev.blahaj.apollo.ui.LocalSnackbar
 import dev.blahaj.apollo.ui.chat.ChatPhotoSource
 import dev.blahaj.apollo.ui.chat.ChatPhotoViewerContent
+import dev.blahaj.apollo.ui.chat.ChatPhotoViewerDialog
 import dev.blahaj.apollo.ui.chat.GifPickerSheet
 import dev.blahaj.apollo.ui.components.ReportSheet
 import dev.blahaj.apollo.ui.events.EditEventSheet
 import dev.blahaj.apollo.ui.home.BlastSheet
 import dev.blahaj.apollo.ui.nav.Tab
 import dev.blahaj.apollo.ui.nav.TabBackHost
-import dev.blahaj.apollo.client.AppState
-import dev.blahaj.apollo.client.ProfileDetailResponse
-import dev.blahaj.apollo.client.Story
 import dev.blahaj.apollo.ui.profile.ProfileContent
 import dev.blahaj.apollo.ui.profile.ProfileUiState
 import dev.blahaj.apollo.ui.search.NewChatSheet
@@ -96,6 +105,28 @@ class NewFeaturesShotsTest : ScreenshotTest() {
         compose.onNodeWithContentDescription("Download photo").assertIsDisplayed()
         compose.onNodeWithContentDescription("Share photo").assertIsDisplayed()
         maybeCapture("chat-photo-viewer-tall")
+    }
+
+    @Test
+    fun photoViewerShowsProgressAndMessagesOverThePhoto() {
+        val bytes = tallFakeJpeg()
+        val host = SnackbarHostState()
+        val busy = mutableStateOf<String?>("Saving photo…")
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val snackbar = remember { AppSnackbar(host, scope) }
+            ApolloTheme {
+                CompositionLocalProvider(LocalSnackbar provides snackbar) {
+                    ChatPhotoViewerDialog(ChatPhotoSource.Bytes(bytes), busy = busy.value, onClose = {}, onDownload = { snackbar.show("Saved to Pictures/Apollo") }, onShare = {})
+                }
+            }
+        }
+        compose.onNodeWithText("Saving photo…").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Download photo").assertIsNotEnabled()
+        compose.runOnIdle { busy.value = null }
+        compose.onNodeWithContentDescription("Download photo").performClick()
+        compose.onNodeWithText("Saved to Pictures/Apollo").assertIsDisplayed()
+        compose.onNodeWithText("Saving photo…").assertDoesNotExist()
     }
 
     @Test

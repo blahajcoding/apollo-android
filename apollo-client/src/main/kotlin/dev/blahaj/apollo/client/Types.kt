@@ -73,6 +73,10 @@ data class MessageQuote(
     val videoDuration: Double? = null,
 )
 
+/** What the values in [Message.receipts] mean, going by live messages; the iOS code hasn't been checked. */
+const val RECEIPT_DELIVERED = 1
+const val RECEIPT_READ = 2
+
 @Serializable
 data class Message(
     val clientID: String? = null,
@@ -93,7 +97,8 @@ data class Message(
     @Serializable(with = LenientReactions::class) val reactions: List<MessageReaction> = emptyList(),
     val storyCard: StoryCard? = null,
     @Serializable(with = LenientMessageNoteReply::class) val noteReply: MessageNoteReply? = null,
-    val receipts: JsonElement? = null,
+    /** On my own messages: how far each recipient got, by user id. See [RECEIPT_DELIVERED] and [RECEIPT_READ]. */
+    @Serializable(with = ReceiptsSerializer::class) val receipts: Map<String, Int> = emptyMap(),
     val needsDelivery: Boolean? = null,
     val needsRead: Boolean? = null,
     val unsent: Boolean? = null,
@@ -278,6 +283,10 @@ data class Story(
     /** Set on a reshared story: whose story it was, and the story whose photo or video to show. */
     val resharedFrom: UserProfile? = null,
     val mediaId: String? = null,
+    /** The story this one reshares, as far as the server tells: without when it was posted, its votes or its poll. */
+    val original: Story? = null,
+    /** What was written when resharing. [text] is then what the original says. */
+    val caption: String? = null,
 )
 
 @Serializable

@@ -107,39 +107,29 @@ fun OthersStoryMenu(
     modifier: Modifier = Modifier,
     /** Set when the story is on my profile too. */
     onRemoveFromProfile: (() -> Unit)? = null,
+    /** Left out where the story can't go on mine. */
+    onAddToStory: (() -> Unit)? = null,
 ) {
-    val count = if (onRemoveFromProfile != null) 4 else 3
+    val items = listOfNotNull(
+        Triple("View $authorName's profile", R.drawable.ic_person, onViewProfile),
+        onAddToStory?.let { Triple("Add to your story", R.drawable.ic_add_circle, it) },
+        Triple("Share story", R.drawable.ic_send, onShare),
+        onRemoveFromProfile?.let { Triple("Remove from my profile", R.drawable.ic_group_off, it) },
+        Triple("Report story", R.drawable.ic_flag, onReport),
+    )
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(MenuDefaults.GroupSpacing)) {
         androidx.compose.material3.DropdownMenuGroup(
             shapes = MenuDefaults.groupShape(0, 1),
             modifier = Modifier.width(236.dp),
         ) {
-            DropdownMenuItem(
-                onClick = onViewProfile,
-                text = { Text("View $authorName's profile") },
-                shape = MenuDefaults.itemShape(0, count).shape,
-                leadingIcon = { Icon(painterResource(R.drawable.ic_person), contentDescription = null) },
-            )
-            DropdownMenuItem(
-                onClick = onShare,
-                text = { Text("Share story") },
-                shape = MenuDefaults.itemShape(1, count).shape,
-                leadingIcon = { Icon(painterResource(R.drawable.ic_send), contentDescription = null) },
-            )
-            if (onRemoveFromProfile != null) {
+            items.forEachIndexed { index, (label, icon, onClick) ->
                 DropdownMenuItem(
-                    onClick = onRemoveFromProfile,
-                    text = { Text("Remove from my profile") },
-                    shape = MenuDefaults.itemShape(2, count).shape,
-                    leadingIcon = { Icon(painterResource(R.drawable.ic_group_off), contentDescription = null) },
+                    onClick = onClick,
+                    text = { Text(label) },
+                    shape = MenuDefaults.itemShape(index, items.size).shape,
+                    leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
                 )
             }
-            DropdownMenuItem(
-                onClick = onReport,
-                text = { Text("Report story") },
-                shape = MenuDefaults.itemShape(count - 1, count).shape,
-                leadingIcon = { Icon(painterResource(R.drawable.ic_flag), contentDescription = null) },
-            )
         }
     }
 }

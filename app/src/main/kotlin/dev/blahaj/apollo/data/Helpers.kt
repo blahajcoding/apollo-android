@@ -1,5 +1,6 @@
 package dev.blahaj.apollo.data
 
+import dev.blahaj.apollo.client.AppState
 import dev.blahaj.apollo.client.ApolloTime
 import dev.blahaj.apollo.client.MeetupEvent
 import dev.blahaj.apollo.client.Message
@@ -96,6 +97,9 @@ fun roomPeople(room: Room, meId: String?, friends: List<UserProfile>): List<User
 fun groupSize(room: Room, meId: String?): Int = room.members.count { it.id != meId } + if (room.pastGroup == true) 0 else 1
 
 fun lastMessage(room: Room): Message? = room.messages.maxByOrNull { it.seq }
+
+/** Whether this account tells others that their messages arrived and were read. */
+fun sendsReceipts(state: AppState?): Boolean = state?.receiptRoutes == true && state.chatActivity?.receipts != false
 
 /** Supporting line under a chat row title. */
 fun roomPreview(room: Room, me: UserProfile?): String {

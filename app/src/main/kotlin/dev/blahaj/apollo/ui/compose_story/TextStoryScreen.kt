@@ -80,7 +80,6 @@ import dev.blahaj.apollo.ui.components.MediaIconButton
 import dev.blahaj.apollo.ui.nav.Route
 import dev.blahaj.apollo.ui.theme.MediaColors
 import dev.blahaj.apollo.ui.theme.StoryInks
-import dev.blahaj.apollo.ui.theme.emberBrush
 import java.io.File
 
 @Composable
@@ -92,6 +91,7 @@ fun TextStoryScreen() {
     val store = remember(context) { StoryDraftStore(File(context.filesDir, "story_drafts")) }
 
     val text = rememberSaveable(saver = StoryTextState.Saver) { StoryTextState() }
+    var background by rememberSaveable { mutableStateOf(StoryBackground.Ember) }
     var showDiscard by remember { mutableStateOf(false) }
 
     fun close() {
@@ -100,7 +100,7 @@ fun TextStoryScreen() {
 
     fun goNext() {
         val id = store.newId()
-        store.save(StoryDraft(id = id).withText(text) { "text-base" })
+        store.save(StoryDraft(id = id, background = background.name).withText(text) { "text-base" })
         nav.go(Route.PhotoEditor(id))
     }
 
@@ -112,6 +112,8 @@ fun TextStoryScreen() {
         isDemo = repo.isDemo,
         onClose = { close() },
         onDone = { goNext() },
+        background = background,
+        onBackground = { background = it },
     )
 
     if (showDiscard) {
@@ -142,17 +144,20 @@ fun StoryTextEditor(
     modifier: Modifier = Modifier,
     isDemo: Boolean = false,
     onPhoto: Boolean = false,
+    background: StoryBackground = StoryBackground.Ember,
+    onBackground: (StoryBackground) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val value = text.value
     val focusRequester = remember { FocusRequester() }
+    var choosingBackground by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .drawBehind {
-                if (onPhoto) drawRect(Color.Black.copy(alpha = 0.55f)) else drawRect(brush = emberBrush(size.width, size.height))
+                if (onPhoto) drawRect(Color.Black.copy(alpha = 0.55f)) else drawStoryBackground(background)
             }
             .pointerInput(Unit) { detectTapGestures { runCatching { focusRequester.requestFocus() } } }
             .imePadding(),
@@ -256,6 +261,8 @@ fun StoryTextEditor(
                         MentionChip(person = person, onClick = { text.insertMention(person) })
                     }
                 }
+            } else if (choosingBackground) {
+                StoryBackgroundStrip(selected = background, onSelect = onBackground, modifier = Modifier.padding(horizontal = 16.dp))
             } else {
                 ColourStrip(selected = text.ink, onSelect = { text.ink = it })
             }
@@ -265,6 +272,15 @@ fun StoryTextEditor(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (!onPhoto) {
+                    ToolCircleButton(
+                        icon = R.drawable.ic_palette,
+                        label = "Story background",
+                        selected = choosingBackground && !mentionActive,
+                        onClick = { choosingBackground = !choosingBackground },
+                    )
+                    Spacer(Modifier.size(8.dp))
+                }
                 ToolCircleButton(
                     icon = R.drawable.ic_alternate_email,
                     label = "Mention a friend",

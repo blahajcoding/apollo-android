@@ -382,7 +382,7 @@ class ApolloClientTest {
         assertEquals(55.0, body.numberField("replyTo"))
         assertNull(body["reply"])
         assertNull(body["snap"])
-        assertNull(body.stringField("text"))
+        assertEquals("", body.stringField("text"))
 
         server.enqueue(jsonResponse("""{"seq":103}"""))
         client.sendMessage("r-1", text = "auto id")

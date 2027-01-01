@@ -2,6 +2,7 @@ package dev.blahaj.apollo.data
 
 import android.content.Context
 import coil3.ImageLoader
+import coil3.gif.AnimatedImageDecoder
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import dev.blahaj.apollo.SendingService
 import dev.blahaj.apollo.client.ApolloClient
@@ -60,6 +61,7 @@ class AppGraph(
     val imageLoader: ImageLoader = ImageLoader.Builder(appContext)
         .components {
             add(OkHttpNetworkFetcherFactory(callFactory = { imageHttp }))
+            add(AnimatedImageDecoder.Factory()) // Without it GIFs stay on their first frame.
         }
         .build()
 
@@ -218,9 +220,11 @@ class AppGraph(
         _repo.value = null
     }
 
-    /** Nothing of one account may reach the next: pictures, unposted story drafts and the last audience choice. */
+    /** Nothing of one account may reach the next: pictures, unposted story drafts, recent emoji and the last audience choice. */
     private fun clearLocalData() {
         appContext.getSharedPreferences("story_prefs", Context.MODE_PRIVATE).edit().clear().apply()
+        // Where the emoji picker keeps the recently used ones.
+        appContext.getSharedPreferences("androidx.emoji2.emojipicker.preferences", Context.MODE_PRIVATE).edit().clear().apply()
         imageLoader.memoryCache?.clear()
         dev.blahaj.apollo.ui.components.clearDisplayedImages()
         scope.launch(Dispatchers.IO) {

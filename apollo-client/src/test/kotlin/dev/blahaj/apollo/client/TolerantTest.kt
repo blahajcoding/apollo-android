@@ -44,6 +44,18 @@ class TolerantTest {
         assertTrue(log.toString(), log.none { "private" in it || "8c1f" in it })
     }
 
+    @Test
+    fun receiptsKeepWhatIsReadable() {
+        val messages = decode(
+            """{"rooms":[{"id":"r","messages":[
+              {"seq":1,"sender":"u","created":5,"receipts":{"a":1,"b":2,"c":{"odd":1}},"needsRead":true},
+              {"seq":2,"sender":"u","created":5,"receipts":null},
+              {"seq":3,"sender":"u","created":5,"receipts":[]}]}]}""",
+        ).rooms.single().messages
+        assertEquals(listOf(mapOf("a" to 1, "b" to 2), emptyMap(), emptyMap()), messages.map { it.receipts })
+        assertEquals(true, messages[0].needsRead)
+    }
+
     /** The shapes the live server sent on 2026-12-30, which differ from the SDK notes. */
     @Test
     fun liveShapes() {
@@ -86,6 +98,30 @@ class TolerantTest {
         assertTrue(shared.video)
         assertEquals("theirs", shared.text)
         assertEquals("ann", shared.resharedFrom?.username)
+        val original = shared.original!!
+        assertEquals(listOf("orig", "u1", "ann", "theirs"), listOf(original.id, original.author, original.authorProfile?.username, original.text))
+        assertTrue(original.video)
+        assertNull(stories.getValue("photo").original)
+    }
+
+    @Test
+    fun theCaptionOfAReshareIsKeptApartFromTheOriginalsWords() {
+        val person = """{"id":"u1","name":"Ann","username":"ann"}"""
+        val stories = decode(
+            """{"stories":[{"id":"1","author":"a","image":0,"text":"mine","embed":{"id":"o","author":$person,"text":"theirs"}},
+            {"id":"2","author":"a","image":0,"text":"mine","embed":{"id":"o","author":$person,"image":1}},
+            {"id":"3","author":"a","image":0,"text":"","embed":{"id":"o","author":$person,"text":"theirs"}},
+            {"id":"4","author":"a","text":"plain"}]}""",
+        ).stories
+        assertEquals(listOf("theirs", null, "theirs", "plain"), stories.map { it.text })
+        assertEquals(listOf("mine", "mine", null, null), stories.map { it.caption })
+    }
+
+    @Test
+    fun aReshareSurvivesAnOriginalWithoutAnAuthor() {
+        val story = decode("""{"stories":[{"id":"shared","author":"a","embed":{"id":"orig","text":"theirs"}}]}""").stories.single()
+        assertEquals("theirs", story.text)
+        assertNull(story.original)
     }
 
     @Test

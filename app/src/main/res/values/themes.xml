@@ -4,4 +4,14 @@
         <item name="android:windowBackground">#191816</item>
         <item name="colorControlNormal">#FFC1BAB5</item>
     </style>
+
+    <!-- For the emoji picker, which is a View and doesn't know the Compose theme. -->
+    <style name="Theme.Apollo.EmojiPicker.Dark" parent="android:Theme.Material">
+        <item name="android:colorAccent">#FFE8E1DC</item>
+        <item name="colorAccent">#FFE8E1DC</item>
+    </style>
+    <style name="Theme.Apollo.EmojiPicker.Light" parent="android:Theme.Material.Light">
+        <item name="android:colorAccent">#FF35302C</item>
+        <item name="colorAccent">#FF35302C</item>
+    </style>
 </resources>

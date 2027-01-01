@@ -1,5 +1,17 @@
 package dev.blahaj.apollo.ui.settings
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import dev.blahaj.apollo.data.TEXT_SIZES
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -77,6 +89,7 @@ fun CustomizeScreen() {
         onBack = { navigator.back() },
         onAppearance = { appearance -> scope.launch { store.setAppearance(appearance) } },
         onAccent = { name -> scope.launch { store.setAccent(name) } },
+        onTextSize = { size -> scope.launch { store.setTextSize(size) } },
     )
 }
 
@@ -87,6 +100,7 @@ fun CustomizeContent(
     onBack: () -> Unit = {},
     onAppearance: (Appearance) -> Unit = {},
     onAccent: (String) -> Unit = {},
+    onTextSize: (Float) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -179,6 +193,8 @@ fun CustomizeContent(
                     }
                 }
             }
+            item { SectionHeader(title = "Text size") }
+            item { TextSizeSlider(settings.textSize, onTextSize) }
             item { SectionHeader(title = "Accent color") }
             item {
                 val accents = ApolloAccent.entries
@@ -231,6 +247,51 @@ fun CustomizeContent(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Applied when the finger lets go: resizing the page meanwhile would move the slider away from it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TextSizeSlider(size: Float, onChange: (Float) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    var value by remember(size) { mutableFloatStateOf(size) }
+    val percent = "${(value * 100).roundToInt()}%"
+    // The theme already has the saved size in it.
+    val body = MaterialTheme.typography.bodyLarge.let { it.copy(fontSize = it.fontSize * (value / size), lineHeight = it.lineHeight * (value / size)) }
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        shape = RoundedCornerShape(28.dp),
+        color = scheme.surfaceContainerLow,
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Messages will look like this.", style = body, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(12.dp))
+                Text(percent, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+            }
+            Slider(
+                value = value,
+                onValueChange = {
+                    val step = (it * 10).roundToInt() / 10f
+                    if (step != value) {
+                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        value = step
+                    }
+                },
+                onValueChangeFinished = { if (value != size) onChange(value) },
+                valueRange = TEXT_SIZES,
+                steps = 6,
+                modifier = Modifier.semantics {
+                    contentDescription = "Text size"
+                    stateDescription = percent
+                },
+            )
+            if (size != 1f) {
+                TextButton(onClick = { onChange(1f) }, shapes = ButtonDefaults.shapes(), modifier = Modifier.align(Alignment.End)) { Text("Reset") }
             }
         }
     }

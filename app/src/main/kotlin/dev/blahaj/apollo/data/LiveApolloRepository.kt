@@ -141,6 +141,10 @@ class LiveApolloRepository(
     private val pollMutex = Mutex()
     /** Client ids the server accepted, still waiting to be seen in a synced room. */
     private val delivered = ConcurrentHashMap.newKeySet<String>()
+    /** Messages the server already has my receipts for, so opening a chat again doesn't repeat them. */
+    private val deliveryReceipts = ConcurrentHashMap.newKeySet<Long>()
+    private val confirmingArrivals = Mutex()
+    private val readReceipts = ConcurrentHashMap.newKeySet<Long>()
 
     // Everything this session starts lives here, so close() also stops sends and refreshes that are still running.
     private val job = SupervisorJob()
@@ -251,12 +255,31 @@ class LiveApolloRepository(
             val result = client.pollState(roomId = roomId, ignoreCachedEtag = false)
             if (result is PollStateResult.Updated) mergeState(result.state)
             _sync.value = SyncStatus.Idle
+            scope.launch { confirmArrivals() }
             true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             handleFailure(e)
             false
+        }
+    }
+
+    /** Runs after every sync, so one that failed is tried again with the next. */
+    private suspend fun confirmArrivals() {
+        val state = _state.value
+        if (!sendsReceipts(state) || !confirmingArrivals.tryLock()) return
+        try {
+            val me = _me.value?.id
+            val arrived = state?.rooms.orEmpty().flatMap { it.messages }
+                .filter { it.needsDelivery == true && it.sender != me && it.seq > 0 && it.seq !in deliveryReceipts }
+                .map { it.seq }
+                .distinct()
+            if (arrived.isEmpty()) return
+            val error = sendDeliveryReceipts(arrived).exceptionOrNull() ?: return
+            if (error.refused()) deliveryReceipts.addAll(arrived)
+        } finally {
+            confirmingArrivals.unlock()
         }
     }
 
@@ -806,6 +829,9 @@ class LiveApolloRepository(
     override suspend fun createStory(options: CreateStoryOptions): Result<CreateStoryResponse> =
         mutate { client.createStory(options) }
 
+    override suspend fun reshareStory(story: Story, text: String, clientID: String): Result<CreateStoryResponse> =
+        mutate { client.reshareStory(story.id, isPublic = story.public, text = text, clientID = clientID) }
+
     override suspend fun deleteStory(storyId: String): Result<Unit> = mutate { client.deleteStory(storyId) }
 
     override suspend fun setStoryAudience(storyId: String, public: Boolean): Result<Unit> =
@@ -948,13 +974,19 @@ class LiveApolloRepository(
         apiCall { client.getMessagePhoto(seq) }
 
     override suspend fun openViewOncePhoto(seq: Long): Result<MessagePhoto> =
-        apiCall { client.openViewOncePhoto(seq) }
+        apiCall { client.openViewOncePhoto(seq).also { updateMessage(seq) { it.copy(opened = true) } } }
 
     override suspend fun sendDeliveryReceipts(messageSeqs: List<Long>): Result<Unit> =
-        apiCall { client.sendDeliveryReceipts(messageSeqs) }
+        sendOnce(messageSeqs, deliveryReceipts) { client.sendDeliveryReceipts(it) }
 
     override suspend fun sendReadReceipts(roomId: String, messageSeqs: List<Long>): Result<Unit> =
-        apiCall { client.sendReadReceipts(roomId, messageSeqs) }
+        sendOnce(messageSeqs, readReceipts) { client.sendReadReceipts(roomId, it) }
+
+    private suspend fun sendOnce(seqs: List<Long>, sent: MutableSet<Long>, send: suspend (List<Long>) -> Unit): Result<Unit> {
+        val new = seqs.filterNot { it in sent }
+        if (new.isEmpty()) return Result.success(Unit)
+        return apiCall { send(new) }.onSuccess { sent.addAll(new) }
+    }
 
     override suspend fun removeFriend(userId: String): Result<Unit> =
         mutate { client.removeFriend(userId) }

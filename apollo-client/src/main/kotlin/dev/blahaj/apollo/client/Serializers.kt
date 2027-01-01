@@ -11,6 +11,7 @@ import kotlin.math.floor
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
@@ -356,15 +357,36 @@ object StorySerializer : JsonTransformingSerializer<Story>(Story.serializer()) {
         (element["embed"] as? JsonObject)?.let { original ->
             fields.remove("embed")
             (original["author"] as? JsonObject)?.let { fields["resharedFrom"] = it }
+            originalStory(original)?.let { fields["original"] = it }
             if (!isSet(element["image"]) && !isSet(element["video"]) && (isSet(original["image"]) || isSet(original["video"]))) {
                 original["id"]?.let { fields["mediaId"] = it }
                 original["image"]?.let { fields["image"] = it }
                 original["video"]?.let { fields["video"] = it }
             }
-            if (!isSet(element["text"])) original["text"]?.let { fields["text"] = it }
+            fields.remove("text")
+            original["text"]?.let { fields["text"] = it }
+            if (isSet(element["text"])) fields["caption"] = element.getValue("text")
         }
         return JsonObject(fields)
     }
+
+    /** Null without an id and an author, which would make the reshare itself unreadable. */
+    private fun originalStory(embed: JsonObject): JsonObject? {
+        val author = embed["author"]
+        val person = author as? JsonObject
+        val id = embed["id"]?.takeIf(::isId) ?: return null
+        val authorId = (if (person != null) person["id"] else author)?.takeIf(::isId) ?: return null
+        return JsonObject(
+            buildMap {
+                put("id", id)
+                put("author", authorId)
+                person?.let { put("authorProfile", it) }
+                for (key in listOf("text", "image", "video")) embed[key]?.let { put(key, it) }
+            },
+        )
+    }
+
+    private fun isId(value: JsonElement): Boolean = value is JsonPrimitive && value.isString && value.content.isNotBlank()
 
     private fun isSet(value: JsonElement?): Boolean =
         value is JsonPrimitive && value !is JsonNull && value.content.isNotBlank() && (value.isString || value.content !in setOf("0", "false"))
@@ -379,6 +401,21 @@ object LenientMessages : KSerializer<List<Message>> by LenientListSerializer(Mes
 object LenientPersonRefs : KSerializer<List<PersonRef>> by LenientListSerializer(PersonRefSerializer)
 object LenientMentions : KSerializer<List<UserMention>> by LenientListSerializer(UserMention.serializer())
 object LenientReactions : KSerializer<List<MessageReaction>> by LenientListSerializer(MessageReaction.serializer())
+object ReceiptsSerializer : KSerializer<Map<String, Int>> {
+    private val entries = MapSerializer(String.serializer(), Int.serializer())
+    override val descriptor: SerialDescriptor = entries.descriptor
+
+    override fun serialize(encoder: Encoder, value: Map<String, Int>) = entries.serialize(encoder, value)
+
+    /** Leaves out what isn't a whole number instead of losing the others. */
+    override fun deserialize(decoder: Decoder): Map<String, Int> {
+        val receipts = (decoder as? JsonDecoder)?.decodeJsonElement() as? JsonObject ?: return emptyMap()
+        return buildMap {
+            for ((id, value) in receipts) (value as? JsonPrimitive)?.content?.toIntOrNull()?.let { put(id, it) }
+        }
+    }
+}
+
 object LenientViewers : KSerializer<List<StoryViewer>> by LenientListSerializer(StoryViewer.serializer())
 object LenientStrings : KSerializer<List<String>> by LenientListSerializer(String.serializer())
 object LenientInts : KSerializer<List<Int>> by LenientListSerializer(Int.serializer())
