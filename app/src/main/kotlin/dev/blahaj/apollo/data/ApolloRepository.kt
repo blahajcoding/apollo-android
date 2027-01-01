@@ -251,6 +251,8 @@ interface ApolloRepository {
     suspend fun voteNote(noteId: String, vote: Int): Result<VoteNoteResponse>
 
     suspend fun createStory(options: CreateStoryOptions): Result<CreateStoryResponse>
+    /** Adds someone else's [story] to mine, for the same audience. Keep [clientID] when trying again. */
+    suspend fun reshareStory(story: Story, text: String, clientID: String): Result<CreateStoryResponse>
     suspend fun deleteStory(storyId: String): Result<Unit>
     suspend fun setStoryAudience(storyId: String, public: Boolean): Result<Unit>
     suspend fun setStoryPinned(storyId: String, pinned: Boolean): Result<Unit>

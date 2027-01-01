@@ -829,6 +829,9 @@ class LiveApolloRepository(
     override suspend fun createStory(options: CreateStoryOptions): Result<CreateStoryResponse> =
         mutate { client.createStory(options) }
 
+    override suspend fun reshareStory(story: Story, text: String, clientID: String): Result<CreateStoryResponse> =
+        mutate { client.reshareStory(story.id, isPublic = story.public, text = text, clientID = clientID) }
+
     override suspend fun deleteStory(storyId: String): Result<Unit> = mutate { client.deleteStory(storyId) }
 
     override suspend fun setStoryAudience(storyId: String, public: Boolean): Result<Unit> =

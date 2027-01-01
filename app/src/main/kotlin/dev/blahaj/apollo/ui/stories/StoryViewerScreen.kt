@@ -327,6 +327,7 @@ internal fun StoryViewerScreenInternal(
     var replyText by rememberSaveable(story.id) { mutableStateOf("") }
     var sendingReply by remember(story.id) { mutableStateOf(false) }
     var sendTo by remember(story.id) { mutableStateOf<StorySend?>(null) }
+    var showReshare by remember(story.id) { mutableStateOf(false) }
     var showDeleteDialog by remember(story.id) { mutableStateOf(false) }
     var showProfile by remember(story.id) { mutableStateOf(false) }
     val ownActions = remember(repo, meId) { OwnStoryActions(repo, snackbar, scope) }
@@ -347,7 +348,7 @@ internal fun StoryViewerScreenInternal(
         )
     }
 
-    val sheetOpen = showViewers || showReply || sendTo != null || showDeleteDialog || showProfile
+    val sheetOpen = showReshare || showViewers || showReply || sendTo != null || showDeleteDialog || showProfile
     val paused = shouldPauseStory(
         menuOpen = menuOpen,
         sheetOpen = sheetOpen,
@@ -568,6 +569,15 @@ internal fun StoryViewerScreenInternal(
                                 menuOpen = false
                                 sendTo = StorySend.Share
                             },
+                            // The story inside a reshare is the one to add: it has a button of its own.
+                            onAddToStory = if (story.original == null && story.resharedFrom == null && appState?.storyReshares != false) {
+                                {
+                                    menuOpen = false
+                                    showReshare = true
+                                }
+                            } else {
+                                null
+                            },
                             onRemoveFromProfile = if (story.collaborators.any { it.id == meId }) {
                                 {
                                     menuOpen = false
@@ -624,6 +634,8 @@ internal fun StoryViewerScreenInternal(
                 )
             }
         }
+
+        if (showReshare) ReshareSheet(story, author?.name ?: "this person", onDismiss = { showReshare = false })
 
         sendTo?.let { mode -> StoryPeopleSheet(story, mode, scope, onDismiss = { sendTo = null }) }
 

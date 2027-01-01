@@ -241,6 +241,8 @@ class FakeApolloRepository(
 
     override suspend fun createStory(options: CreateStoryOptions): Result<CreateStoryResponse> =
         Result.success(CreateStoryResponse(id = "s-new"))
+    override suspend fun reshareStory(story: dev.blahaj.apollo.client.Story, text: String, clientID: String): Result<CreateStoryResponse> =
+        Result.success(CreateStoryResponse(id = "s-new"))
 
     override suspend fun deleteStory(storyId: String): Result<Unit> = Result.success(Unit)
 

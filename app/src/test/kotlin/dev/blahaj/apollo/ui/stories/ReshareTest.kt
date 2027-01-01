@@ -1,9 +1,11 @@
 package dev.blahaj.apollo.ui.stories
 
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.blahaj.apollo.ScreenshotTest
 import dev.blahaj.apollo.client.ApolloTime
 import dev.blahaj.apollo.client.Story
@@ -29,10 +31,11 @@ class ReshareTest : ScreenshotTest() {
         original = original,
     )
 
+    private val repo = demoRepo()
+
     private fun open(story: Story, source: String): FakeNavigator {
         val navigator = FakeNavigator()
         StoryViewerSource.put(source, listOf(story))
-        val repo = demoRepo()
         compose.mainClock.autoAdvance = false
         compose.setContent { UiEnv(repo = repo, navigator = navigator) { StoryViewerScreen(story.author, story.id, source) } }
         compose.mainClock.advanceTimeBy(600)
@@ -57,5 +60,45 @@ class ReshareTest : ScreenshotTest() {
         compose.onNodeWithText("Ann Lee").assertExists()
         compose.onNodeWithText("@ann").assertExists()
         compose.onNodeWithText("View @ann's story").assertDoesNotExist()
+    }
+
+    /** Frame by frame, as menus and sheets are laid out again on their way. */
+    private fun settle() = repeat(60) {
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+    }
+
+    private fun openMenu() {
+        compose.onNodeWithContentDescription("More options").performClick()
+        settle()
+    }
+
+    @Test
+    fun someonesStoryGoesOnMineOnce() {
+        val theirs = repo.state.value!!.stories.first { it.author != repo.me.value!!.id && it.public }
+        open(theirs, "card-${theirs.id}")
+        repeat(2) {
+            openMenu()
+            if (it == 0) captureScreenRoboImage("../.crew/shots/story_reshare_menu.png")
+            compose.onNodeWithText("Add to your story").performClick()
+            settle()
+            if (it == 0) {
+                compose.onNodeWithText("Anyone can see it.", substring = true).assertExists()
+                captureScreenRoboImage("../.crew/shots/story_reshare_sheet.png")
+            }
+            compose.onNodeWithText("Add").performClick()
+            settle()
+        }
+        val mine = repo.state.value!!.stories.single { it.original?.id == theirs.id }
+        assertEquals(repo.me.value!!.id, mine.author)
+        assertEquals(true, mine.public)
+    }
+
+    @Test
+    fun aReshareItselfCantBeAdded() {
+        open(reshare, "card-shared")
+        openMenu()
+        compose.onNodeWithText("Share story").assertExists()
+        compose.onNodeWithText("Add to your story").assertDoesNotExist()
     }
 }

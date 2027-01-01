@@ -532,15 +532,42 @@ class ApolloClient(
             options.musicVolume?.let { put("musicVolume", it) }
             options.originalVolume?.let { put("originalVolume", it) }
         }
-        val res = transport.requestJson("POST", "/stories", body = body, videoUpload = options.video != null)
+        return postStory("/stories", body, videoUpload = options.video != null)
+    }
+
+    /**
+     * Adds someone else's story to mine. It ends when the original does.
+     * Send the same [clientID] again when trying again, so that it is posted only once.
+     */
+    suspend fun reshareStory(
+        originalId: String,
+        isPublic: Boolean,
+        text: String = "",
+        clientID: String = UUID.randomUUID().toString(),
+    ): CreateStoryResponse {
+        requireValidStoryId(originalId, "reshareStory")
+        return postStory(
+            "/story-reshares",
+            buildJsonObject {
+                put("original", originalId.lowercase())
+                // Required even when there are no words, as for any story.
+                put("text", text)
+                put("public", isPublic)
+                put("clientID", clientID.lowercase())
+            },
+        )
+    }
+
+    private suspend fun postStory(path: String, body: JsonObject, videoUpload: Boolean = false): CreateStoryResponse {
+        val res = transport.requestJson("POST", path, body = body, videoUpload = videoUpload)
         val obj = parseElement(res.body) as? JsonObject
-            ?: throw IllegalStateException("POST /stories did not return a story id.")
+            ?: throw IllegalStateException("POST $path did not return a story id.")
         val id = (obj["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        if (id == null) throw IllegalStateException("POST /stories did not return a story id.")
+        if (id == null) throw IllegalStateException("POST $path did not return a story id.")
         return try {
             decodeTolerant(CreateStoryResponse.serializer(), obj)
         } catch (e: Exception) {
-            throw IllegalStateException("POST /stories did not return a story id.", e)
+            throw IllegalStateException("POST $path did not return a story id.", e)
         }
     }
 
